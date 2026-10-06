@@ -1,0 +1,487 @@
+// Caminho Azul — modelo de dados
+//
+// Regras gerais:
+// - Os dados de cuidado pertencem a uma FAMÍLIA (Family), não a um usuário.
+//   Mãe, pai, avós e terapeutas entram na família com um papel (Membership).
+// - Campos marcados com "(cifrado)" guardam texto criptografado com
+//   AES-256-GCM (src/lib/crypto.ts). Nunca grave texto puro neles.
+// - Enums ficam como String para facilitar evolução; os valores válidos
+//   e os rótulos em português moram em src/lib/constants.ts.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Contas e segurança ─────────────────────────────
+
+model User {
+  id               String    @id @default(cuid())
+  email            String    @unique
+  name             String
+  passwordHash     String
+  /// Incrementar invalida todas as sessões abertas ("sair de todos os aparelhos").
+  sessionVersion   Int       @default(0)
+  failedLogins     Int       @default(0)
+  lockedUntil      DateTime?
+  /// Código de recuperação de senha (bcrypt). Mostrado uma única vez.
+  recoveryCodeHash String?
+  /// Segredo TOTP (cifrado). 2FA só vale quando totpEnabled = true.
+  totpSecret       String?
+  totpEnabled      Boolean   @default(false)
+  /// LGPD: data em que aceitou termos e política de privacidade.
+  consentAt        DateTime
+  /// Consentimento separado para enviar dados (anonimizados) à IA.
+  aiConsent        Boolean   @default(false)
+  theme            String    @default("auto") // auto | light | dark
+  /// Família ativa (o usuário pode participar de mais de uma).
+  activeFamilyId   String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  memberships      Membership[]
+  loginEvents      LoginEvent[]
+  selfCare         SelfCareCheckin[]
+  invitesCreated   Invite[]          @relation("InviteCreatedBy")
+  auditLogs        AuditLog[]
+}
+
+model LoginEvent {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  email     String
+  success   Boolean
+  /// PASSWORD_OK | BAD_PASSWORD | NO_USER | LOCKED | TOTP_OK | TOTP_FAIL | RECOVERY_OK | RECOVERY_FAIL | RATE_LIMIT
+  reason    String
+  ip        String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  @@index([email, createdAt])
+  @@index([ip, createdAt])
+  @@index([userId, createdAt])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  familyId  String?
+  action    String   // CREATE | UPDATE | DELETE | SHARE | INVITE | EXPORT | LOGIN ...
+  entity    String
+  entityId  String?
+  summary   String?
+  createdAt DateTime @default(now())
+
+  @@index([familyId, createdAt])
+  @@index([userId, createdAt])
+}
+
+// ───────────────────────────── Família e acesso ─────────────────────────────
+
+model Family {
+  id            String   @id @default(cuid())
+  name          String
+  /// Token secreto do feed de calendário (.ics) para assinar no celular.
+  calendarToken String   @unique @default(cuid())
+  createdAt     DateTime @default(now())
+
+  members       Membership[]
+  invites       Invite[]
+  children      Child[]
+  contacts      Contact[]
+  events        Event[]
+}
+
+model Membership {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  familyId  String
+  family    Family   @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  role      String   // OWNER | EDITOR | VIEWER
+  relation  String?  // MAE | PAI | AVO | TIO | CUIDADOR | TERAPEUTA | PROFESSOR | OUTRO
+  createdAt DateTime @default(now())
+
+  @@unique([userId, familyId])
+  @@index([familyId])
+}
+
+model Invite {
+  id          String    @id @default(cuid())
+  familyId    String
+  family      Family    @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  /// SHA-256 do token do link. O token puro só aparece uma vez para quem convidou.
+  tokenHash   String    @unique
+  role        String    // EDITOR | VIEWER
+  relation    String?
+  label       String?   // nome de quem foi convidado, para lembrar
+  createdById String
+  createdBy   User      @relation("InviteCreatedBy", fields: [createdById], references: [id], onDelete: Cascade)
+  expiresAt   DateTime
+  usedAt      DateTime?
+  usedById    String?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([familyId])
+}
+
+// ───────────────────────────── Criança ─────────────────────────────
+
+model Child {
+  id              String    @id @default(cuid())
+  familyId        String
+  family          Family    @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  name            String
+  nickname        String?
+  birthDate       DateTime?
+  emoji           String    @default("🧩")
+  color           String    @default("#3b82a0")
+  diagnosisStatus String    @default("DIAGNOSTICADO") // SUSPEITA | EM_AVALIACAO | DIAGNOSTICADO
+  diagnosisDate   DateTime?
+  supportLevel    String?   // NIVEL_1 | NIVEL_2 | NIVEL_3 | NAO_SEI
+  communication   String?   // VERBAL | POUCO_VERBAL | NAO_VERBAL | CAA
+  school          String?
+  schoolGrade     String?
+  // Ficha (todos cifrados)
+  likes           String?   /// (cifrado) interesses, hiperfocos, o que gosta
+  dislikes        String?   /// (cifrado) o que incomoda / gatilhos conhecidos
+  sensory         String?   /// (cifrado) perfil sensorial
+  calming         String?   /// (cifrado) o que acalma
+  communicationTips String? /// (cifrado) como se comunicar com a criança
+  allergies       String?   /// (cifrado)
+  healthNotes     String?   /// (cifrado) condições associadas, observações de saúde
+  healthPlan      String?   /// (cifrado) plano de saúde e nº da carteirinha
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  archivedAt      DateTime?
+
+  events          Event[]
+  logs            LogEntry[]
+  medications     Medication[]
+  routines        Routine[]
+  documents       ChildDocument[]
+  rights          RightProgress[]
+  questions       Question[]
+  shareLinks      ShareLink[]
+  foods           FoodItem[]
+  milestones      Milestone[]
+
+  @@index([familyId])
+}
+
+/// Equipe de cuidado e rede de apoio (profissionais, escola, pessoas de confiança).
+model Contact {
+  id          String   @id @default(cuid())
+  familyId    String
+  family      Family   @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  childId     String?
+  name        String
+  /// FONO | TO | PSICOLOGO | NEUROPEDIATRA | PEDIATRA | PSIQUIATRA | NUTRICIONISTA | FISIO | PSICOPEDAGOGO | ESCOLA | AT | REDE_APOIO | EMERGENCIA | OUTRO
+  kind        String
+  phone       String?
+  email       String?
+  address     String?
+  notes       String?  /// (cifrado)
+  isEmergency Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  events      Event[]
+
+  @@index([familyId])
+}
+
+// ───────────────────────────── Agenda ─────────────────────────────
+
+model Event {
+  id              String    @id @default(cuid())
+  familyId        String
+  family          Family    @relation(fields: [familyId], references: [id], onDelete: Cascade)
+  childId         String?
+  child           Child?    @relation(fields: [childId], references: [id], onDelete: Cascade)
+  contactId       String?
+  contact         Contact?  @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  title           String
+  /// TERAPIA | CONSULTA | ESCOLA | EXAME | MEDICACAO | DOCUMENTO | LAZER | OUTRO
+  type            String
+  startsAt        DateTime
+  durationMin     Int?
+  allDay          Boolean   @default(false)
+  location        String?
+  notes           String?   /// (cifrado)
+  /// NONE | WEEKLY | BIWEEKLY | MONTHLY
+  recurrence      String    @default("NONE")
+  recurrenceUntil DateTime?
+  /// Minutos antes para lembrete no calendário do celular (feed .ics).
+  remindMin       Int?      @default(60)
+  createdById     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  attendance      EventAttendance[]
+
+  @@index([familyId, startsAt])
+  @@index([childId, startsAt])
+}
+
+/// Presença em cada ocorrência (útil para provar ao plano de saúde/escola).
+model EventAttendance {
+  id             String   @id @default(cuid())
+  eventId        String
+  event          Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  /// Início da ocorrência (para eventos recorrentes identifica qual semana/mês).
+  occurrenceAt   DateTime
+  /// REALIZADA | FALTA | CANCELADA | REMARCADA
+  status         String
+  note           String?
+  createdAt      DateTime @default(now())
+
+  @@unique([eventId, occurrenceAt])
+}
+
+// ───────────────────────────── Diário ─────────────────────────────
+
+/// Um registro do diário. `type` define quais campos são usados:
+/// HUMOR: mood
+/// CRISE: intensity, durationMin, triggers, antecedent, behavior, consequence, helped, location
+/// SONO: sleepStart, sleepEnd, wakings, sleepQuality
+/// ALIMENTACAO: foodStatus, foods
+/// CONQUISTA: note (texto obrigatório)
+/// SAUDE: healthTags (febre, intestino preso, dor...), note
+/// NOTA: note
+model LogEntry {
+  id           String    @id @default(cuid())
+  childId      String
+  child        Child     @relation(fields: [childId], references: [id], onDelete: Cascade)
+  authorId     String?
+  type         String
+  occurredAt   DateTime
+  mood         Int?      // 1 (muito difícil) .. 5 (ótimo)
+  intensity    Int?      // 1 leve | 2 moderada | 3 forte
+  durationMin  Int?
+  triggers     String[]  @default([])
+  helped       String[]  @default([])
+  location     String?   // CASA | ESCOLA | RUA | MERCADO | TERAPIA | CARRO | OUTRO
+  antecedent   String?   /// (cifrado) o que aconteceu antes
+  behavior     String?   /// (cifrado) o que a criança fez
+  consequence  String?   /// (cifrado) o que foi feito / como terminou
+  sleepStart   DateTime?
+  sleepEnd     DateTime?
+  wakings      Int?
+  sleepQuality Int?      // 1 ruim | 2 regular | 3 boa
+  foodStatus   String?   // BEM | POUCO | RECUSOU
+  foods        String[]  @default([])
+  healthTags   String[]  @default([])
+  note         String?   /// (cifrado)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([childId, occurredAt])
+  @@index([childId, type, occurredAt])
+}
+
+/// Seletividade alimentar: alimentos aceitos, em teste e recusados.
+model FoodItem {
+  id        String   @id @default(cuid())
+  childId   String
+  child     Child    @relation(fields: [childId], references: [id], onDelete: Cascade)
+  name      String
+  status    String   // ACEITA | EM_TESTE | RECUSA
+  tries     Int      @default(0)
+  notes     String?
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+
+  @@unique([childId, name])
+}
+
+/// Conquistas e marcos do desenvolvimento ("primeira palavra", "dormiu sozinho").
+model Milestone {
+  id         String   @id @default(cuid())
+  childId    String
+  child      Child    @relation(fields: [childId], references: [id], onDelete: Cascade)
+  title      String
+  area       String   // COMUNICACAO | SOCIAL | AUTONOMIA | MOTOR | ESCOLA | SONO | ALIMENTACAO | OUTRO
+  achievedAt DateTime
+  note       String?  /// (cifrado)
+  createdAt  DateTime @default(now())
+
+  @@index([childId, achievedAt])
+}
+
+// ───────────────────────────── Saúde ─────────────────────────────
+
+/// Medicação PRESCRITA por profissional. O app só registra; nunca sugere.
+model Medication {
+  id          String    @id @default(cuid())
+  childId     String
+  child       Child     @relation(fields: [childId], references: [id], onDelete: Cascade)
+  name        String
+  dosage      String    // "5 mg", "2 gotas"
+  /// Horários "HH:MM" (ex.: ["08:00","20:00"])
+  times       String[]  @default([])
+  prescriber  String?
+  startDate   DateTime?
+  endDate     DateTime?
+  notes       String?   /// (cifrado)
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  doses       MedicationDose[]
+
+  @@index([childId])
+}
+
+model MedicationDose {
+  id           String     @id @default(cuid())
+  medicationId String
+  medication   Medication @relation(fields: [medicationId], references: [id], onDelete: Cascade)
+  /// Horário previsto (dia + "HH:MM") ou hora em que foi dada se extra.
+  scheduledAt  DateTime
+  status       String     // DADA | PULADA
+  givenAt      DateTime?
+  authorId     String?
+  note         String?
+  createdAt    DateTime   @default(now())
+
+  @@unique([medicationId, scheduledAt])
+}
+
+/// Checklist de documentos com validade (laudo, receitas, CIPTEA...).
+model ChildDocument {
+  id        String    @id @default(cuid())
+  childId   String
+  child     Child     @relation(fields: [childId], references: [id], onDelete: Cascade)
+  /// LAUDO | RELATORIO_TERAPIA | RECEITA | CIPTEA | CARTEIRINHA_PLANO | PEI | EXAME | DECLARACAO_ESCOLA | OUTRO
+  kind      String
+  title     String
+  issuer    String?
+  issuedAt  DateTime?
+  expiresAt DateTime?
+  location  String?   // onde está guardado (pasta azul, e-mail, drive)
+  notes     String?   /// (cifrado)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([childId])
+}
+
+/// Perguntas para levar à próxima consulta.
+model Question {
+  id          String    @id @default(cuid())
+  childId     String
+  child       Child     @relation(fields: [childId], references: [id], onDelete: Cascade)
+  text        String    /// (cifrado)
+  forKind     String?   // tipo de profissional (Contact.kind)
+  answer      String?   /// (cifrado)
+  answeredAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([childId])
+}
+
+// ───────────────────────────── Rotina visual ─────────────────────────────
+
+model Routine {
+  id          String    @id @default(cuid())
+  childId     String
+  child       Child     @relation(fields: [childId], references: [id], onDelete: Cascade)
+  title       String
+  /// ROTINA (sequência do dia) | HISTORIA (história social para antecipar mudança) | PRIMEIRO_DEPOIS
+  kind        String    @default("ROTINA")
+  emoji       String    @default("🌞")
+  /// MANHA | TARDE | NOITE | QUALQUER
+  period      String    @default("QUALQUER")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  steps       RoutineStep[]
+  runs        RoutineRun[]
+
+  @@index([childId])
+}
+
+model RoutineStep {
+  id         String  @id @default(cuid())
+  routineId  String
+  routine    Routine @relation(fields: [routineId], references: [id], onDelete: Cascade)
+  position   Int
+  emoji      String
+  text       String
+  minutes    Int?    // tempo visual opcional
+
+  @@index([routineId, position])
+}
+
+model RoutineRun {
+  id          String   @id @default(cuid())
+  routineId   String
+  routine     Routine  @relation(fields: [routineId], references: [id], onDelete: Cascade)
+  completedAt DateTime @default(now())
+  stepsDone   Int
+  stepsTotal  Int
+
+  @@index([routineId, completedAt])
+}
+
+// ───────────────────────────── Direitos ─────────────────────────────
+
+model RightProgress {
+  id        String    @id @default(cuid())
+  childId   String
+  child     Child     @relation(fields: [childId], references: [id], onDelete: Cascade)
+  rightKey  String    // chave do guia em src/lib/content/rights.ts
+  status    String    // NAO_INICIADO | EM_ANDAMENTO | CONCLUIDO | NEGADO
+  protocol  String?
+  notes     String?   /// (cifrado)
+  updatedAt DateTime  @updatedAt
+  createdAt DateTime  @default(now())
+
+  @@unique([childId, rightKey])
+}
+
+// ───────────────────────────── Compartilhamento ─────────────────────────────
+
+/// Link de leitura do relatório para terapeuta/médico, sem precisar de conta.
+model ShareLink {
+  id           String    @id @default(cuid())
+  childId      String
+  child        Child     @relation(fields: [childId], references: [id], onDelete: Cascade)
+  tokenHash    String    @unique
+  label        String?   // "Dra. Ana - neuro"
+  periodDays   Int       @default(30)
+  createdById  String
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  viewCount    Int       @default(0)
+  lastViewedAt DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([childId])
+}
+
+// ───────────────────────────── Cuidar de mim ─────────────────────────────
+
+/// Check-in de bem-estar de quem cuida. Pessoal: nunca é compartilhado com a família.
+model SelfCareCheckin {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  energy    Int      // 1..5
+  stress    Int      // 1..5 (5 = muito estressada)
+  sleep     Int      // 1..5
+  support   Int?     // 1..5 sentiu-se apoiada?
+  note      String?  /// (cifrado)
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
