@@ -263,6 +263,16 @@ export const ARTICLES: readonly Article[] = [
         type: "tip",
         text: "Movimentos repetitivos, como balançar as mãos, muitas vezes ajudam a criança a se regular. Se não machucam ninguém, não é preciso impedir.",
       },
+      { type: "h2", text: "Na escola" },
+      {
+        type: "p",
+        text: "Conte à escola o que incomoda e o que acalma a sua criança. Pequenos ajustes — sentar longe da porta ou de um ventilador barulhento, usar abafador no recreio, ter um lugar combinado para pausas — ajudam a criança a ficar mais tempo na sala, participando e aprendendo.",
+      },
+      { type: "h2", text: "Observe e anote" },
+      {
+        type: "p",
+        text: "Durante uma ou duas semanas, anote quando a criança ficou incomodada ou agitada: onde estava, que barulho ou luz havia, se estava com fome ou cansada. Com o tempo, você descobre os gatilhos mais comuns e o que mais ajuda a sua criança a se acalmar.",
+      },
       { type: "h2", text: "Quem pode ajudar" },
       {
         type: "p",
@@ -329,7 +339,13 @@ export const ARTICLES: readonly Article[] = [
           "Mostre a figura da próxima atividade enquanto fala.",
           "Ofereça um objeto de transição, como levar o brinquedo até a mesa do jantar.",
           "Mantenha a mesma ordem e as mesmas palavras sempre que possível.",
+          "Elogie quando a troca der certo, mesmo que tenha sido difícil.",
         ],
+      },
+      { type: "h2", text: "Fins de semana e férias" },
+      {
+        type: "p",
+        text: "Nas férias, nos feriados e nos fins de semana, a rotina costuma mudar. Monte uma rotina visual também para esses dias, mesmo que mais leve: horários parecidos para acordar, comer e dormir já dão segurança. Para crianças maiores, um calendário visual da semana ajuda a saber em que dias tem escola, terapia ou visita aos avós. Avise com antecedência quando a escola vai voltar e risque os dias que faltam.",
       },
       { type: "h2", text: "Novidades e mudanças" },
       {
@@ -393,6 +409,11 @@ export const ARTICLES: readonly Article[] = [
           "Cama é lugar de dormir: evite usar a cama para castigos ou para longas horas de tela.",
         ],
       },
+      { type: "h2", text: "Sensações que ajudam ou atrapalham" },
+      {
+        type: "p",
+        text: "Algumas crianças dormem melhor com um pijama sem etiquetas, um lençol de tecido mais liso ou um bichinho preferido na cama (para crianças com mais de 1 ano). Outras se incomodam com qualquer coberta ou com o barulho do ventilador. Observe o que a sua criança busca e o que evita durante o dia: o perfil sensorial também aparece na hora de dormir. A terapeuta ocupacional pode ajudar a pensar em ajustes.",
+      },
       { type: "h2", text: "Telas e alimentação" },
       {
         type: "p",
@@ -447,6 +468,7 @@ export const ARTICLES: readonly Article[] = [
         items: [
           "Sensações: textura, cheiro, cor, temperatura ou até o barulho da comida na boca podem incomodar muito.",
           "Previsibilidade: um alimento conhecido é seguro; um novo é uma surpresa.",
+          "Rigidez: a criança pode querer o alimento sempre do mesmo jeito, da mesma marca ou na mesma ordem.",
           "Mastigação e deglutição: algumas crianças têm dificuldade com certos movimentos da boca.",
           "Desconfortos de saúde, como refluxo ou intestino preso, podem tirar a vontade de comer.",
           "Experiências ruins: engasgos, ânsia ou refeições forçadas deixam lembranças difíceis.",
@@ -457,12 +479,17 @@ export const ARTICLES: readonly Article[] = [
         type: "p",
         text: "Forçar, insistir com chantagem, esconder alimentos dentro de outros ou castigar costuma piorar. A refeição vira um momento de tensão, e a criança passa a recusar ainda mais. Fazer muita festa ou dar prêmios pelo que ela comeu também pode aumentar a pressão.",
       },
+      {
+        type: "p",
+        text: "Muitas famílias ouvem que “é só deixar com fome que ela come”. Para muitas crianças autistas, isso não funciona e pode piorar a relação com a comida. Seletividade alimentar não é falta de educação nem manha — e não é culpa de quem cuida.",
+      },
       { type: "h2", text: "Passos pequenos que ajudam" },
       {
         type: "ul",
         items: [
           "Tenha sempre no prato pelo menos um alimento que a criança aceita. Ela precisa saber que não vai passar fome.",
           "Ofereça o alimento novo em quantidade bem pequena, ao lado — e não misturado — do que ela já come.",
+          "Sirva porções pequenas: um prato muito cheio pode assustar. Ela sempre pode pedir mais.",
           "Aceite as etapas: tolerar o alimento no prato, tocar, cheirar, lamber, morder e cuspir. Tudo isso é progresso.",
           "Repita sem pressionar. Muitas vezes é preciso oferecer o mesmo alimento várias vezes, ao longo de semanas, até a criança aceitar provar.",
           "Faça pequenas mudanças a partir do que ela já come: outra marca do mesmo biscoito, outro formato do mesmo macarrão, a batata cozida antes de virar purê.",
@@ -483,7 +510,7 @@ export const ARTICLES: readonly Article[] = [
       { type: "h2", text: "Registre o caminho" },
       {
         type: "p",
-        text: "Anote no app os alimentos aceitos, os que estão em teste e os recusados. Ver a lista crescer — mesmo devagar — encoraja. E a lista ajuda muito o pediatra, a nutricionista e a fonoaudióloga a entender o que está acontecendo.",
+        text: "Anote no app os alimentos aceitos, os que estão em teste e os recusados. Ver a lista crescer — mesmo devagar — encoraja. E a lista ajuda muito o pediatra, a nutricionista e a fonoaudióloga a entender o que está acontecendo. Nas consultas de rotina, o pediatra acompanha o peso e a altura e avalia se é preciso algum cuidado a mais.",
       },
       { type: "cta", href: "/diario/alimentos", label: "Abrir a lista de alimentos" },
       {
@@ -526,6 +553,8 @@ export const ARTICLES: readonly Article[] = [
           "Narre o que está acontecendo: “Você está empilhando. Caiu!”",
           "Valorize toda tentativa — um olhar, um gesto, um som — respondendo a ela.",
           "Use gestos e imagens junto com a fala.",
+          "Faça menos perguntas de teste (“que cor é essa?”) e mais comentários e brincadeiras compartilhadas.",
+          "Cante músicas conhecidas com pausas para a criança completar, se ela gostar.",
         ],
       },
       { type: "h2", text: "O que é CAA?" },
@@ -545,6 +574,10 @@ export const ARTICLES: readonly Article[] = [
       {
         type: "p",
         text: "A CAA dá à criança um jeito de ser entendida agora, o que diminui a frustração e as crises. E ela ensina algo importante: comunicar funciona.",
+      },
+      {
+        type: "p",
+        text: "Pelo SUS ou pelo plano de saúde, a avaliação da comunicação é feita pelo fonoaudiólogo. Enquanto vocês aguardam, pranchas simples podem ser feitas em casa, com fotos impressas dos objetos e das pessoas do dia a dia.",
       },
       { type: "h2", text: "CAA atrapalha a fala?" },
       {
@@ -597,6 +630,7 @@ export const ARTICLES: readonly Article[] = [
           "Peça para visitar a escola com a criança em um horário calmo. Fotografe a sala, o banheiro e o pátio para montar uma história sobre a escola nova.",
           "Converse com a coordenação e com a professora antes do primeiro dia.",
           "Entregue uma carta de apresentação: como a criança se comunica, do que gosta, o que ajuda e o que incomoda.",
+          "Conte sobre a rotina visual e as palavras usadas em casa, para que todos falem a mesma língua com a criança. Se ela usa comunicação alternativa, peça que o recurso fique disponível na sala e no recreio.",
           "Se for preciso, combine uma adaptação gradual — começando com menos tempo e aumentando aos poucos, com um plano claro para chegar ao horário completo.",
         ],
       },
@@ -630,6 +664,11 @@ export const ARTICLES: readonly Article[] = [
         type: "p",
         text: "Em situações de bullying ou exclusão, converse com a direção e registre tudo. A escola tem a responsabilidade de proteger todos os alunos.",
       },
+      {
+        type: "p",
+        text: "Se o diálogo não avançar, faça os pedidos por escrito, guarde os protocolos e procure a Secretaria de Educação. O app tem modelos prontos para pedir o plano individualizado e o profissional de apoio.",
+      },
+      { type: "cta", href: "/direitos/modelos/escola-pei-apoio", label: "Ver o modelo de pedido à escola" },
       { type: "h2", text: "Os direitos, em resumo" },
       {
         type: "ul",
@@ -686,10 +725,16 @@ export const ARTICLES: readonly Article[] = [
         items: [
           "Pausas curtas: dez minutos para tomar um café quente, respirar fundo, tomar banho sem pressa. Pausas pequenas e frequentes também recarregam.",
           "O seu corpo: beba água, coma nos horários, mantenha as suas consultas de rotina. Você também tem exames e vacinas para fazer.",
+          "Movimento: uma caminhada curta ou cinco minutos de alongamento ajudam a soltar a tensão do corpo.",
           "O seu sono: se a criança acorda à noite, combine revezamento com outro adulto, mesmo que seja em algumas noites da semana.",
           "Algo só seu: uma música, uma caminhada, uma conversa com uma amiga, uma série. Não é luxo, é manutenção.",
           "Menos cobrança: a casa não precisa estar perfeita. Escolha o que é essencial hoje.",
         ],
+      },
+      { type: "h2", text: "Sem culpa por sentir" },
+      {
+        type: "p",
+        text: "Sentir raiva, cansaço ou vontade de sumir por um tempo não faz de você uma mãe ruim. Esses sentimentos aparecem quando a carga é grande demais. Falar sobre eles com alguém de confiança, com um grupo de mães ou com um profissional ajuda a aliviar o peso — e a perceber que você não está sozinha.",
       },
       { type: "h2", text: "Peça ajuda de forma concreta" },
       {
@@ -704,7 +749,7 @@ export const ARTICLES: readonly Article[] = [
       { type: "h2", text: "Ajuda profissional" },
       {
         type: "p",
-        text: "Cuidar da sua saúde mental faz parte do cuidado da sua criança. Na UBS, você pode contar como está e ser encaminhada para atendimento. Psicoterapia, grupos terapêuticos e acompanhamento médico existem pelo SUS e pelos planos de saúde.",
+        text: "Cuidar da sua saúde mental faz parte do cuidado da sua criança. Na UBS, você pode contar como está e ser encaminhada para atendimento. Psicoterapia, grupos terapêuticos e acompanhamento médico existem pelo SUS e pelos planos de saúde. As clínicas-escola de universidades também costumam oferecer atendimento psicológico gratuito ou de baixo custo.",
       },
       {
         type: "tip",
@@ -750,6 +795,7 @@ export const ARTICLES: readonly Article[] = [
           "Proteja as coisas dele: um lugar para guardar brinquedos especiais, um momento para fazer a lição em paz.",
           "Ensine brincadeiras que funcionem para os dois: blocos, bola, música, pega-pega.",
           "Prepare o irmão para responder a perguntas dos amigos, se ele quiser.",
+          "Conte para ele quando o irmão autista aprende algo novo e comemorem juntos.",
         ],
       },
       {
@@ -765,10 +811,15 @@ export const ARTICLES: readonly Article[] = [
         type: "p",
         text: "Festas e encontros podem ser cansativos para a criança. Combine com a família um lugar mais calmo para pausas, avise que talvez vocês saiam mais cedo e leve o kit que ajuda. Chegar antes de todos, quando a casa ainda está calma, também funciona.",
       },
+      {
+        type: "p",
+        text: "Se os avós ou outros parentes vão ficar com a criança, combine o essencial por escrito: horários, o que acalma, o que evitar, os remédios prescritos e os telefones da equipe. O cartão de apresentação do app ajuda nisso.",
+      },
+      { type: "cta", href: "/crianca/cartao", label: "Abrir o cartão de apresentação" },
       { type: "h2", text: "O casal e quem divide o cuidado" },
       {
         type: "p",
-        text: "Quando duas pessoas dividem o cuidado, combinar regras parecidas dá segurança para a criança. Conversem sobre como dividir as tarefas — consultas, noites, papéis, escola — e revejam a divisão de tempos em tempos. Diferenças no jeito de lidar com o diagnóstico são comuns: cada pessoa tem o seu tempo. Reservem algum momento para vocês, mesmo que seja uma conversa sem falar de terapia.",
+        text: "Quando duas pessoas dividem o cuidado, combinar regras parecidas dá segurança para a criança. Conversem sobre como dividir as tarefas — consultas, noites, papéis, escola — e revejam a divisão de tempos em tempos. Diferenças no jeito de lidar com o diagnóstico são comuns: cada pessoa tem o seu tempo. Reservem algum momento para vocês, mesmo que seja uma conversa sem falar de terapia. Se as conversas viram brigas frequentes, o apoio de um psicólogo pode fazer bem ao casal.",
       },
       { type: "h2", text: "Família que se organiza junto" },
       {
