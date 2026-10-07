@@ -15,23 +15,20 @@ import {
   verifyPassword,
 } from "@/lib/auth";
 import {
+  LOCKED_MESSAGE,
+  checkPasswordAttempt,
+  checkTotpAttempt,
   clearFailures,
   generateRecoveryCode,
   isRateLimited,
+  lockIfExceeded,
   normalizeRecoveryCode,
   recordLogin,
-  registerFailure,
+  reserveAttempt,
 } from "@/lib/security";
-import { decrypt } from "@/lib/crypto";
-import { verifyTotp } from "@/lib/totp";
 import { audit } from "@/lib/audit";
 import type { ActionState } from "@/lib/access";
-
-/** Só aceita caminhos internos (evita redirecionar para outro site). */
-function safeNext(raw: FormDataEntryValue | null): string {
-  const v = typeof raw === "string" ? raw : "";
-  return v.startsWith("/") && !v.startsWith("//") && !v.startsWith("/\\") ? v : "/";
-}
+import { safeNext } from "@/lib/redirect";
 
 const GENERIC_LOGIN_ERROR = "E-mail ou senha incorretos.";
 
@@ -96,23 +93,26 @@ export async function loginAction(_prev: ActionState, formData: FormData): Promi
     await recordLogin({ email, success: false, reason: "NO_USER" });
     return { error: GENERIC_LOGIN_ERROR };
   }
-  if (user.lockedUntil && user.lockedUntil > new Date()) {
+  // Reserva a tentativa antes de conferir (atômico: rajadas não furam o limite).
+  if (!(await reserveAttempt(user.id))) {
     await recordLogin({ email, userId: user.id, success: false, reason: "LOCKED" });
     return { error: "Por segurança, a conta está bloqueada por alguns minutos após várias tentativas. Tente mais tarde ou use o código de recuperação." };
   }
   if (!(await verifyPassword(password, user.passwordHash))) {
-    await registerFailure(user.id);
+    await lockIfExceeded(user.id);
     await recordLogin({ email, userId: user.id, success: false, reason: "BAD_PASSWORD" });
     return { error: GENERIC_LOGIN_ERROR };
   }
 
-  await clearFailures(user.id);
   const next = safeNext(formData.get("next"));
   if (user.totpEnabled && user.totpSecret) {
+    // O contador só zera depois do código de verificação (senão a senha certa
+    // "reabasteceria" as tentativas do 2FA).
     await startTwoFactor(user.id);
     await recordLogin({ email, userId: user.id, success: true, reason: "PASSWORD_OK" });
     redirect(`/login/verificar?next=${encodeURIComponent(next)}`);
   }
+  await clearFailures(user.id);
   try {
     await createSession(user);
   } catch {
@@ -132,14 +132,13 @@ export async function verifyTwoFactorAction(_prev: ActionState, formData: FormDa
     await clearTwoFactor();
     return { error: "Não foi possível confirmar. Entre de novo." };
   }
-  if (user.lockedUntil && user.lockedUntil > new Date()) {
-    return { error: "Muitas tentativas. Aguarde alguns minutos." };
+  if (await isRateLimited(user.email)) {
+    return { error: "Muitas tentativas. Aguarde 15 minutos e tente de novo." };
   }
-  const code = String(formData.get("code") ?? "");
-  if (!verifyTotp(decrypt(user.totpSecret), code)) {
-    await registerFailure(user.id);
-    await recordLogin({ email: user.email, userId: user.id, success: false, reason: "TOTP_FAIL" });
-    return { error: "Código incorreto. Confira no aplicativo autenticador e tente de novo." };
+  const problem = await checkTotpAttempt(user, String(formData.get("code") ?? ""));
+  if (problem) {
+    await recordLogin({ email: user.email, userId: user.id, success: false, reason: problem === LOCKED_MESSAGE ? "LOCKED" : "TOTP_FAIL" });
+    return { error: problem };
   }
   await clearFailures(user.id);
   await createSession(user);
@@ -193,11 +192,24 @@ export async function recoverAction(_prev: ActionState, formData: FormData): Pro
   redirect("/seguranca?recuperado=1");
 }
 
-/** Gera (ou troca) o código de recuperação e devolve para mostrar UMA vez. */
-export async function generateRecoveryCodeAction(_prev: ActionState): Promise<ActionState> {
+/**
+ * Gera (ou troca) o código de recuperação e devolve para mostrar UMA vez.
+ * Exige a senha atual (e o código do aplicativo, se a verificação em duas
+ * etapas estiver ligada): o código permite redefinir a senha e desligar o 2FA,
+ * então gerá-lo com uma sessão "emprestada" seria tomar a conta.
+ */
+export async function generateRecoveryCodeAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
   const user = await requireUser();
+  const wrong = await checkPasswordAttempt(user, String(formData.get("password") ?? ""));
+  if (wrong) return { error: wrong };
+  if (user.totpEnabled && user.totpSecret) {
+    const bad = await checkTotpAttempt(user, String(formData.get("code") ?? ""));
+    if (bad) return { error: bad };
+  }
+  await clearFailures(user.id);
   const code = generateRecoveryCode();
   await prisma.user.update({ where: { id: user.id }, data: { recoveryCodeHash: await hashPassword(code) } });
+  await recordLogin({ email: user.email, userId: user.id, success: true, reason: "RECOVERY_CODE_NEW" });
   await audit({ user }, "UPDATE", "User", user.id, "Novo código de recuperação");
   return { ok: code };
 }

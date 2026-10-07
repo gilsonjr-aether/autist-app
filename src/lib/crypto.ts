@@ -22,7 +22,15 @@ function key(): Buffer {
   return createHash("sha256").update("caminho-azul-dev-key").digest();
 }
 
+/** Texto mostrado quando um valor não pôde ser decifrado (chave trocada/dado corrompido). */
+export const UNREADABLE = "[conteúdo protegido indisponível]";
+
 export function encrypt(plain: string): string {
+  // Se um formulário devolver o marcador de "ilegível", recusa salvar: gravar
+  // o marcador apagaria o texto original, que ainda pode ser recuperado.
+  if (plain.includes(UNREADABLE)) {
+    throw new Error("Este texto protegido não pôde ser lido e não será sobrescrito. Recarregue a página ou fale com o suporte.");
+  }
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key(), iv);
   const data = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
@@ -38,7 +46,7 @@ export function decrypt(stored: string): string {
     decipher.setAuthTag(Buffer.from(tagB, "base64url"));
     return Buffer.concat([decipher.update(Buffer.from(dataB, "base64url")), decipher.final()]).toString("utf8");
   } catch {
-    return "[conteúdo protegido indisponível]";
+    return UNREADABLE;
   }
 }
 

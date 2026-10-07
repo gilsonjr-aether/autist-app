@@ -20,8 +20,8 @@ export default async function WelcomePage() {
     <AuthShell title={`Olá, ${first}!`} subtitle="Vamos começar pela criança que você cuida. Você pode completar o resto depois.">
       <div className="card p-5">
         <ActionForm action={createFamilyAction} className="space-y-5">
-          <Field label="Você é…">
-            <select name="relation" className="input" defaultValue="MAE">
+          <Field label="Você é…" htmlFor="relation">
+            <select id="relation" name="relation" className="input" defaultValue="MAE">
               {RELATIONS.filter((r) => !["TERAPEUTA", "PROFESSOR"].includes(r.value)).map((r) => (
                 <option key={r.value} value={r.value}>
                   {r.label}
@@ -42,6 +42,17 @@ export default async function WelcomePage() {
             options={CHILD_EMOJIS.map((e) => ({ value: e, label: e }))}
             defaultValue="🧩"
           />
+          <label className="flex items-start gap-2.5 !text-[0.85rem] !text-[var(--text)] !font-normal !m-0 cursor-pointer notice">
+            <input type="checkbox" name="guardianConsent" required className="mt-0.5 shrink-0" />
+            <span>
+              <strong>Sou mãe, pai ou responsável legal</strong> por esta criança e autorizo o Caminho Azul a guardar os dados
+              dela, inclusive de saúde, só para organizar o cuidado, como explica a{" "}
+              <a href="/privacidade" className="link" target="_blank">
+                política de privacidade
+              </a>
+              . Posso apagar tudo quando quiser.
+            </span>
+          </label>
           <SubmitButton className="btn btn-lg w-full" pendingLabel="Preparando…">
             Começar
           </SubmitButton>

@@ -225,9 +225,9 @@ export function Chip({ children, tone }: { children: React.ReactNode; tone?: "ac
   return <span className={`chip ${tone ? `chip-${tone}` : ""}`}>{children}</span>;
 }
 
-export function ProgressBar({ pct, color }: { pct: number; color?: string }) {
+export function ProgressBar({ pct, color, label = "Progresso" }: { pct: number; color?: string; label?: string }) {
   return (
-    <div className="bar-track" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
+    <div className="bar-track" role="progressbar" aria-label={label} aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
       <div className="bar-fill" style={{ width: `${Math.min(100, Math.max(0, pct))}%`, background: color }} />
     </div>
   );

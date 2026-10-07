@@ -59,7 +59,7 @@ export function RegisterForm({ next }: { next?: string }) {
       <label className="flex items-start gap-2.5 !text-[0.85rem] !text-[var(--text)] !font-normal !m-0 cursor-pointer">
         <input type="checkbox" name="consent" required className="mt-0.5 shrink-0" />
         <span>
-          Sou mãe, pai ou responsável legal e autorizo o uso dos dados conforme os{" "}
+          Li e aceito os{" "}
           <Link href="/termos" className="link" target="_blank">
             termos de uso
           </Link>{" "}

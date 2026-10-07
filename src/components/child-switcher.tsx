@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { switchChild } from "@/actions/context";
 import { ageLabel } from "@/lib/dates";
+import { AutoCloseDetails } from "./auto-close-details";
 
 type ChildLite = { id: string; name: string; nickname: string | null; emoji: string; color: string; birthDate: Date | null };
 
@@ -15,7 +16,7 @@ export function ChildSwitcher({ active, all, canEdit }: { active: ChildLite | nu
   }
   const label = active.nickname || active.name;
   return (
-    <details className="relative no-print">
+    <AutoCloseDetails className="relative no-print">
       <summary
         className="inline-flex items-center gap-2 h-10 pl-1 pr-3 rounded-full"
         style={{ background: "var(--fill)" }}
@@ -53,6 +54,6 @@ export function ChildSwitcher({ active, all, canEdit }: { active: ChildLite | nu
           </Link>
         )}
       </div>
-    </details>
+    </AutoCloseDetails>
   );
 }

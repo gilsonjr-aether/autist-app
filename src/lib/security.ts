@@ -1,6 +1,9 @@
 import "server-only";
 import { headers } from "next/headers";
 import { prisma } from "./db";
+import { decrypt } from "./crypto";
+import { verifyPassword } from "./auth";
+import { matchTotpStep } from "./totp";
 
 /*
  * Proteções de login: limite de tentativas por e-mail e por IP, bloqueio
@@ -29,7 +32,16 @@ export async function recordLogin(data: {
   await prisma.loginEvent.create({
     data: { email: data.email.toLowerCase(), userId: data.userId ?? null, success: data.success, reason: data.reason, ip, userAgent },
   });
+  // Retenção: registros de acesso ficam no máximo 6 meses (Marco Civil). A
+  // limpeza roda de vez em quando para não pesar em cada login.
+  if (Math.random() < 0.05) {
+    await prisma.loginEvent
+      .deleteMany({ where: { createdAt: { lt: new Date(Date.now() - LOGIN_RETENTION_DAYS * 24 * 60 * 60 * 1000) } } })
+      .catch(() => undefined);
+  }
 }
+
+export const LOGIN_RETENTION_DAYS = 183;
 
 /** True quando o IP ou o e-mail passaram do limite de falhas recentes. */
 export async function isRateLimited(email: string): Promise<boolean> {
@@ -71,4 +83,76 @@ export function generateRecoveryCode(): string {
 
 export function normalizeRecoveryCode(code: string): string {
   return code.toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/(.{4})(.{4})(.{4})/, "$1-$2-$3");
+}
+
+// ───────────── Tentativas atômicas (senha e código de verificação) ─────────────
+
+/**
+ * Reserva uma tentativa ANTES de conferir senha/código, de forma atômica:
+ * rajadas de pedidos em paralelo não conseguem passar do limite, porque cada
+ * uma incrementa o contador no banco antes de ser testada. Devolve false se a
+ * conta está bloqueada (e aplica o bloqueio quando o limite foi atingido).
+ * Quem chama deve chamar clearFailures() SÓ quando a ação inteira der certo.
+ */
+export async function reserveAttempt(userId: string): Promise<boolean> {
+  const now = new Date();
+  const notLocked = { OR: [{ lockedUntil: null }, { lockedUntil: { lt: now } }] };
+  const r = await prisma.user.updateMany({
+    where: { id: userId, failedLogins: { lt: LOCK_AFTER_FAILURES }, ...notLocked },
+    data: { failedLogins: { increment: 1 } },
+  });
+  if (r.count > 0) return true;
+  await prisma.user.updateMany({
+    where: { id: userId, failedLogins: { gte: LOCK_AFTER_FAILURES }, ...notLocked },
+    data: { failedLogins: 0, lockedUntil: new Date(now.getTime() + LOCK_MINUTES * 60 * 1000) },
+  });
+  return false;
+}
+
+/** Após uma tentativa errada: se chegou ao limite, bloqueia já. */
+export async function lockIfExceeded(userId: string): Promise<void> {
+  await prisma.user.updateMany({
+    where: { id: userId, failedLogins: { gte: LOCK_AFTER_FAILURES } },
+    data: { failedLogins: 0, lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60 * 1000) },
+  });
+}
+
+export const LOCKED_MESSAGE =
+  "Por segurança, a conta ficou bloqueada por alguns minutos depois de várias tentativas erradas. Tente de novo mais tarde.";
+
+/**
+ * Confere a senha atual com limite atômico de tentativas.
+ * Devolve null se a senha confere, ou a mensagem de erro.
+ */
+export async function checkPasswordAttempt(user: { id: string; passwordHash: string }, password: string): Promise<string | null> {
+  if (!password) return "Digite sua senha atual.";
+  if (!(await reserveAttempt(user.id))) return LOCKED_MESSAGE;
+  if (!(await verifyPassword(password, user.passwordHash))) {
+    await lockIfExceeded(user.id);
+    return "Senha atual incorreta.";
+  }
+  return null;
+}
+
+/**
+ * Confere um código TOTP com limite atômico de tentativas e impede reuso:
+ * o mesmo código (mesma janela de 30 s) só vale uma vez.
+ */
+export async function checkTotpAttempt(
+  user: { id: string; totpSecret: string | null },
+  code: string
+): Promise<string | null> {
+  if (!user.totpSecret) return "A verificação em duas etapas não está configurada.";
+  if (!(await reserveAttempt(user.id))) return LOCKED_MESSAGE;
+  const step = matchTotpStep(decrypt(user.totpSecret), code);
+  if (step === null) {
+    await lockIfExceeded(user.id);
+    return "Código incorreto. Confira no aplicativo autenticador e tente de novo.";
+  }
+  const used = await prisma.user.updateMany({
+    where: { id: user.id, OR: [{ totpLastStep: null }, { totpLastStep: { lt: step } }] },
+    data: { totpLastStep: step },
+  });
+  if (used.count === 0) return "Esse código já foi usado. Espere o próximo aparecer no aplicativo.";
+  return null;
 }

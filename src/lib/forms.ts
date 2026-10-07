@@ -40,10 +40,20 @@ export const text = (max = 200, msg = "Campo obrigatório") =>
 export const optText = (max = 2000) =>
   z.string().trim().max(max, `Máximo de ${max} caracteres`).optional();
 
-export const dateStr = (msg = "Informe a data") =>
-  z.string({ required_error: msg }).regex(/^\d{4}-\d{2}-\d{2}$/, msg);
+/** "YYYY-MM-DD" que existe de verdade no calendário (recusa 31/02, mês 13…). */
+export function isRealDate(v: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (!m) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (y < 1900 || y > 2100) return false;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
 
-export const optDateStr = () => z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inválida").optional();
+export const dateStr = (msg = "Informe a data") =>
+  z.string({ required_error: msg }).regex(/^\d{4}-\d{2}-\d{2}$/, msg).refine(isRealDate, "Data inválida");
+
+export const optDateStr = () => z.string().refine(isRealDate, "Data inválida").optional();
 
 export const timeStr = () => z.string().regex(/^\d{2}:\d{2}$/, "Hora inválida");
 

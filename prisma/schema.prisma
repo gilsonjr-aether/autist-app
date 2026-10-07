@@ -33,6 +33,8 @@ model User {
   /// Segredo TOTP (cifrado). 2FA só vale quando totpEnabled = true.
   totpSecret       String?
   totpEnabled      Boolean   @default(false)
+  /// Última janela TOTP aceita (impede reusar o mesmo código em ~90 s).
+  totpLastStep     Int?
   /// LGPD: data em que aceitou termos e política de privacidade.
   consentAt        DateTime
   /// Consentimento separado para enviar dados (anonimizados) à IA.
@@ -308,6 +310,8 @@ model Milestone {
   id         String   @id @default(cuid())
   childId    String
   child      Child    @relation(fields: [childId], references: [id], onDelete: Cascade)
+  /// Registro de CONQUISTA do diário que originou o marco (quando houver).
+  logId      String?  @unique
   title      String
   area       String   // COMUNICACAO | SOCIAL | AUTONOMIA | MOTOR | ESCOLA | SONO | ALIMENTACAO | OUTRO
   achievedAt DateTime

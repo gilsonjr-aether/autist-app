@@ -111,6 +111,10 @@ export async function requireChild(childId: string, min: Role = "VIEWER") {
   const ctx = await requireFamily(min);
   const child = await prisma.child.findFirst({ where: { id: childId, familyId: ctx.family.id } });
   if (!child) throw new AccessError("Criança não encontrada nesta família.");
+  // Criança arquivada fica só para leitura; reativar/excluir é da responsável (OWNER).
+  if (child.archivedAt && min === "EDITOR") {
+    throw new AccessError("Esta criança está arquivada. Para registrar algo, a responsável principal precisa reativá-la.");
+  }
   return { ctx, child };
 }
 

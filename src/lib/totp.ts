@@ -61,15 +61,23 @@ export function totp(secret: string, timeMs: number = Date.now()): string {
   return hotp(secret, Math.floor(timeMs / 30_000));
 }
 
-/** Aceita o código da janela atual e de ±1 janela (relógio do celular adiantado/atrasado). */
-export function verifyTotp(secret: string, code: string, timeMs: number = Date.now()): boolean {
+/**
+ * Janela (step) do código, aceitando a atual e ±1 (relógio do celular
+ * adiantado/atrasado). null se não confere. Use o step para impedir reuso.
+ */
+export function matchTotpStep(secret: string, code: string, timeMs: number = Date.now()): number | null {
   const c = code.replace(/\s/g, "");
-  if (!/^\d{6}$/.test(c)) return false;
+  if (!/^\d{6}$/.test(c)) return null;
   const step = Math.floor(timeMs / 30_000);
   for (const d of [-1, 0, 1]) {
-    if (hotp(secret, step + d) === c) return true;
+    if (hotp(secret, step + d) === c) return step + d;
   }
-  return false;
+  return null;
+}
+
+/** Aceita o código da janela atual e de ±1 janela. */
+export function verifyTotp(secret: string, code: string, timeMs: number = Date.now()): boolean {
+  return matchTotpStep(secret, code, timeMs) !== null;
 }
 
 export function otpauthUrl(secret: string, email: string, issuer = "Caminho Azul"): string {

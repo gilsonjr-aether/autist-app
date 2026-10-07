@@ -15,9 +15,9 @@ import {
   verifyPassword,
   type CurrentUser,
 } from "@/lib/auth";
-import { clearFailures, recordLogin, registerFailure } from "@/lib/security";
-import { decrypt, encrypt } from "@/lib/crypto";
-import { generateTotpSecret, verifyTotp } from "@/lib/totp";
+import { checkPasswordAttempt, checkTotpAttempt, recordLogin } from "@/lib/security";
+import { encrypt } from "@/lib/crypto";
+import { generateTotpSecret } from "@/lib/totp";
 import { audit } from "@/lib/audit";
 import { parseForm } from "@/lib/forms";
 import {
@@ -62,22 +62,13 @@ function isUniqueViolation(e: unknown): boolean {
   return e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002";
 }
 
-const LOCKED_MESSAGE =
-  "Por segurança, a confirmação com senha ficou bloqueada por alguns minutos depois de várias tentativas erradas. Tente de novo mais tarde.";
-
 /**
- * Confere a senha atual antes de uma mudança sensível. Erro conta como
- * tentativa falha (5 seguidas bloqueiam por 15 minutos, como no login).
+ * Confere a senha atual antes de uma mudança sensível, com limite atômico de
+ * tentativas (5 erradas bloqueiam por 15 minutos, como no login). Quem chama
+ * zera o contador (clearFailures) só quando a ação inteira der certo.
  */
 async function confirmPassword(user: CurrentUser, password: string): Promise<string | null> {
-  if (!password) return "Digite sua senha atual.";
-  if (user.lockedUntil && user.lockedUntil > new Date()) return LOCKED_MESSAGE;
-  if (!(await verifyPassword(password, user.passwordHash))) {
-    await registerFailure(user.id);
-    return "Senha atual incorreta.";
-  }
-  if (user.failedLogins > 0) await clearFailures(user.id);
-  return null;
+  return checkPasswordAttempt(user, password);
 }
 
 // ───────────────────────── Senha ─────────────────────────
@@ -163,18 +154,22 @@ export async function confirmTotp(_prev: ActionState, fd: FormData): Promise<Act
     if (!isTotpCodeFormat(code)) return { error: "Digite os 6 números que aparecem agora no aplicativo." };
     const wrong = await confirmPassword(user, raw(fd, "password"));
     if (wrong) return { error: wrong };
-    if (!verifyTotp(decrypt(user.totpSecret), code)) {
+    const bad = await checkTotpAttempt(user, code);
+    if (bad) {
       return {
-        error:
-          "O código não confere. Digite o número que aparece agora no aplicativo (ele muda a cada 30 segundos) e confira se a hora do celular está automática.",
+        error: bad.startsWith("Código incorreto")
+          ? "O código não confere. Digite o número que aparece agora no aplicativo (ele muda a cada 30 segundos) e confira se a hora do celular está automática."
+          : bad,
       };
     }
-    // Só liga se o segredo ainda é o mesmo que gerou o QR desta tela.
+    // Só liga se o segredo ainda é o mesmo que gerou o QR desta tela. Ligar a
+    // verificação também desconecta os outros aparelhos (sessionVersion+1).
     const res = await prisma.user.updateMany({
       where: { id: user.id, totpEnabled: false, totpSecret: user.totpSecret },
-      data: { totpEnabled: true },
+      data: { totpEnabled: true, sessionVersion: { increment: 1 }, failedLogins: 0, lockedUntil: null },
     });
     if (res.count === 0) return { error: "A configuração mudou em outra tela. Recarregue a página e tente de novo." };
+    await createSession({ id: user.id, sessionVersion: user.sessionVersion + 1 });
     await audit({ user }, "TOTP_ON", "User", user.id, "Verificação em duas etapas ativada");
     revalidateSecurity();
   } catch (e) {
@@ -195,11 +190,12 @@ export async function disableTotp(_prev: ActionState, fd: FormData): Promise<Act
     if (!isTotpCodeFormat(code)) return { error: "Digite os 6 números que aparecem agora no aplicativo." };
     const wrong = await confirmPassword(user, raw(fd, "password"));
     if (wrong) return { error: wrong };
-    if (!verifyTotp(decrypt(user.totpSecret), code)) {
-      await registerFailure(user.id);
-      return { error: "Código incorreto. Confira no aplicativo autenticador e tente de novo." };
-    }
-    await prisma.user.update({ where: { id: user.id }, data: { totpEnabled: false, totpSecret: null } });
+    const bad = await checkTotpAttempt(user, code);
+    if (bad) return { error: bad };
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { totpEnabled: false, totpSecret: null, totpLastStep: null, failedLogins: 0, lockedUntil: null },
+    });
     await audit({ user }, "TOTP_OFF", "User", user.id, "Verificação em duas etapas desativada");
     revalidateSecurity();
   } catch (e) {
@@ -301,7 +297,7 @@ export async function updateEmail(_prev: ActionState, fd: FormData): Promise<Act
     const taken = await prisma.user.findUnique({ where: { email }, select: { id: true } });
     if (taken && taken.id !== user.id) return { error: "Este e-mail já está em uso em outra conta." };
     try {
-      await prisma.user.update({ where: { id: user.id }, data: { email } });
+      await prisma.user.update({ where: { id: user.id }, data: { email, failedLogins: 0, lockedUntil: null } });
     } catch (e) {
       if (isUniqueViolation(e)) return { error: "Este e-mail já está em uso em outra conta." };
       throw e;

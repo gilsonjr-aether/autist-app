@@ -11,7 +11,7 @@ export default async function RecoveryStepPage() {
   return (
     <AuthShell title="Proteja sua conta" subtitle="O Caminho Azul não usa e-mail para recuperar senha. Em vez disso, você guarda um código só seu.">
       <div className="card p-5 space-y-4">
-        <RecoveryCodeGenerator hasCode={Boolean(user.recoveryCodeHash)} />
+        <RecoveryCodeGenerator hasCode={Boolean(user.recoveryCodeHash)} needsTotp={user.totpEnabled} />
         <Link href="/" className="btn btn-ghost w-full">
           Continuar para o app
         </Link>

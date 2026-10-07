@@ -24,7 +24,7 @@ export default async function RecoveryCodePage() {
             <span className="font-semibold">Seu código</span>
             <OnOffChip on={hasCode} onLabel="Gerado" offLabel="Ainda não gerado" />
           </div>
-          <RecoveryCodeGenerator hasCode={hasCode} />
+          <RecoveryCodeGenerator hasCode={hasCode} needsTotp={user.totpEnabled} />
         </Card>
 
         <Card title="Como funciona">

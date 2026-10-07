@@ -18,6 +18,8 @@ const schema = z.object({
   birthDate: optDateStr(),
   diagnosisStatus: oneOf(DIAGNOSIS_STATUS),
   emoji: z.string().refine((v) => (CHILD_EMOJIS as readonly string[]).includes(v)).default("🧩"),
+  // LGPD art. 14: consentimento específico e em destaque de quem é responsável legal pela criança.
+  guardianConsent: z.literal("on", { errorMap: () => ({ message: "Para cadastrar a criança, confirme que você é responsável legal por ela." }) }),
 });
 
 /** Primeiro acesso: cria a família, a primeira criança e a pessoa como responsável principal. */
