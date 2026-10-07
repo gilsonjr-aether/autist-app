@@ -27,7 +27,7 @@ export const EMOJI_CATEGORIES: readonly EmojiCategory[] = [
       { emoji: "💧", label: "água" },
       { emoji: "🧖", label: "toalha, secar" },
       { emoji: "💇", label: "cabelo, pentear" },
-      { emoji: "🧽", label: "esponja" },
+      { emoji: "🧽", label: "esponja, lavar" },
       { emoji: "💅", label: "unhas" },
     ],
   },
@@ -94,7 +94,7 @@ export const EMOJI_CATEGORIES: readonly EmojiCategory[] = [
   },
   {
     key: "sentimentos",
-    label: "Sentimentos e gestos",
+    label: "Sentimentos",
     icon: "🙂",
     items: [
       { emoji: "😀", label: "feliz" },
@@ -237,6 +237,11 @@ export const ALL_ROUTINE_EMOJIS: readonly RoutineEmoji[] = (() => {
 
 const CURATED = new Set(ALL_ROUTINE_EMOJIS.map((e) => e.emoji));
 
+/** O emoji faz parte da lista curada (aparece no seletor)? */
+export function isCuratedEmoji(emoji: string): boolean {
+  return CURATED.has(emoji);
+}
+
 /** Rótulo em português de um emoji curado (para leitores de tela). */
 export function emojiLabel(emoji: string): string | undefined {
   return ALL_ROUTINE_EMOJIS.find((e) => e.emoji === emoji)?.label;
@@ -249,8 +254,26 @@ export const DEFAULT_ROUTINE_EMOJI = "🌞";
 /** Tamanho máximo (em unidades UTF-16) de um emoji colado do teclado. */
 export const EMOJI_MAX_LENGTH = 20;
 
+// Só pictogramas e seus "modificadores" (tom de pele, ZWJ, seletor de variação, keycap, tags).
 const EMOJI_CHARS = /^[\p{Extended_Pictographic}\p{Emoji_Component}‍️⃣]+$/u;
 const HAS_PICTOGRAPH = /\p{Extended_Pictographic}|\p{Regional_Indicator}{2}/u;
+
+/** Quantos grafemas ("caracteres visíveis") o texto tem — para quando passa de 1. */
+function graphemeCount(value: string): number {
+  if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
+    let count = 0;
+    for (const _segment of new Intl.Segmenter("pt-BR", { granularity: "grapheme" }).segment(value)) {
+      count += 1;
+      if (count > 1) break;
+    }
+    return count;
+  }
+  // Sem Segmenter (navegador muito antigo): cada parte de uma sequência ZWJ
+  // pode ter só um pictograma (modificadores e seletores não contam).
+  const parts = value.split("‍");
+  const single = parts.every((part) => [...part.replace(/[️⃣\p{Emoji_Modifier}]/gu, "")].length <= 1);
+  return single ? 1 : 2;
+}
 
 /**
  * Aceita os emojis curados e também um único emoji colado do teclado do
@@ -261,28 +284,21 @@ export function isRoutineEmoji(value: unknown): value is string {
   if (CURATED.has(value)) return true;
   if (value.length === 0 || value.length > EMOJI_MAX_LENGTH) return false;
   if (!EMOJI_CHARS.test(value) || !HAS_PICTOGRAPH.test(value)) return false;
-  const Segmenter = (Intl as { Segmenter?: typeof Intl.Segmenter }).Segmenter;
-  if (typeof Segmenter === "function") {
-    let count = 0;
-    for (const _ of new Segmenter("pt-BR", { granularity: "grapheme" }).segment(value)) {
-      count += 1;
-      if (count > 1) return false;
-    }
-  }
-  return true;
+  return graphemeCount(value) === 1;
 }
 
-/** Busca por rótulo, sem acento e sem diferenciar maiúsculas. */
-export function searchEmojis(query: string): RoutineEmoji[] {
-  const q = fold(query);
-  if (!q) return [];
-  return ALL_ROUTINE_EMOJIS.filter((e) => fold(e.label).includes(q));
-}
-
-function fold(s: string): string {
+/** Tira acentos, espaços das pontas e maiúsculas (para busca). */
+export function foldText(s: string): string {
   return s
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
     .trim();
+}
+
+/** Busca por rótulo, sem acento e sem diferenciar maiúsculas. */
+export function searchEmojis(query: string): RoutineEmoji[] {
+  const q = foldText(query);
+  if (!q) return [];
+  return ALL_ROUTINE_EMOJIS.filter((e) => foldText(e.label).includes(q));
 }
