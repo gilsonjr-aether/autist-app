@@ -311,7 +311,8 @@ model Milestone {
   childId    String
   child      Child    @relation(fields: [childId], references: [id], onDelete: Cascade)
   /// Registro de CONQUISTA do diário que originou o marco (quando houver).
-  logId      String?  @unique
+  /// Um marco por registro: garantido no código (transação em src/actions/diario.ts).
+  logId      String?
   title      String
   area       String   // COMUNICACAO | SOCIAL | AUTONOMIA | MOTOR | ESCOLA | SONO | ALIMENTACAO | OUTRO
   achievedAt DateTime
@@ -319,6 +320,7 @@ model Milestone {
   createdAt  DateTime @default(now())
 
   @@index([childId, achievedAt])
+  @@index([logId])
 }
 
 // ───────────────────────────── Saúde ─────────────────────────────
