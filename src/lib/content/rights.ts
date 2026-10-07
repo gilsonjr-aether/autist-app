@@ -390,7 +390,7 @@ export const RIGHTS: readonly RightGuide[] = [
     emoji: "🚗",
     title: "Isenção de IPI na compra do carro",
     summary:
-      "Famílias de pessoas autistas podem comprar carro novo sem IPI. O pedido é feito pela internet, no sistema da Receita Federal.",
+      "A pessoa autista — no caso da criança, representada pelo responsável — pode comprar carro novo sem IPI. O pedido é feito pela internet, no sistema da Receita Federal.",
     category: "CARRO",
     whoCanGet:
       "Pessoas autistas, inclusive crianças, representadas pelo responsável legal. O carro é comprado e registrado em nome da criança, e outras pessoas podem ser indicadas para dirigir.",

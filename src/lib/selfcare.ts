@@ -167,6 +167,14 @@ export function needsSupport(checkins: readonly CheckinLike[], now: Date = new D
   return supportSignals(checkins, now).needsSupport;
 }
 
+/** Quantos dias o histórico da tela mostra. */
+export const HISTORY_DAYS = 14;
+
+/** Início (00:00 de Brasília) do primeiro dia do histórico: o que precisa vir do banco. */
+export function historyStart(days = HISTORY_DAYS, now: Date = new Date()): Date {
+  return addDays(parseLocalDate(todayKey(now)), -(days - 1));
+}
+
 export type HistoryDay<T extends CheckinLike> = { key: string; date: Date; checkin: T | null };
 
 /** Os últimos `days` dias (mais antigo primeiro) com o check-in de cada um ou null. */

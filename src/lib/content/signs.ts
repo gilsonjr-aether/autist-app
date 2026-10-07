@@ -58,7 +58,7 @@ export const SIGN_BANDS: readonly SignBand[] = [
     fromMonths: 12,
     toMonths: 18,
     signs: [
-      { id: "12-18-apontar", text: "Não aponta para mostrar algo interessante (como um avião ou um cachorro), por volta dos 12 a 18 meses" },
+      { id: "12-18-apontar", text: "Não aponta para mostrar algo que achou interessante, por volta dos 12 a 18 meses" },
       { id: "12-18-seguir", text: "Não olha para onde você aponta" },
       { id: "12-18-nome", text: "Na maioria das vezes, não responde quando chamam pelo nome" },
       { id: "12-18-mostrar", text: "Não traz objetos para mostrar ou dividir o que gosta com você, por volta dos 15 meses" },
@@ -79,7 +79,7 @@ export const SIGN_BANDS: readonly SignBand[] = [
       { id: "18-24-frases", text: "Não junta duas palavras em frases próprias (como “quer água”), até os 24 meses" },
       { id: "18-24-ecolalia", text: "Repete palavras ou trechos que ouviu (de desenhos, por exemplo) em vez de usá-los para se comunicar" },
       { id: "18-24-mao", text: "Pega a sua mão e leva até o que quer, sem olhar para você nem apontar" },
-      { id: "18-24-fazdeconta", text: "Não brinca de faz de conta simples, como dar comidinha para a boneca" },
+      { id: "18-24-imitar", text: "Imita pouco o que os adultos fazem no dia a dia, como varrer, falar ao telefone ou mexer a panela" },
       { id: "18-24-emocoes", text: "Não percebe quando alguém está machucado ou triste, por volta dos 24 meses" },
       { id: "18-24-mudancas", text: "Fica muito angustiado(a) com pequenas mudanças na rotina" },
       { id: "18-24-movimentos", text: "Faz movimentos repetitivos, como balançar as mãos, girar ou balançar o corpo" },
@@ -100,7 +100,7 @@ export const SIGN_BANDS: readonly SignBand[] = [
       { id: "2-3-enfileirar", text: "Enfileira brinquedos e fica muito incomodado(a) se alguém mexe" },
       { id: "2-3-movimentos", text: "Faz movimentos repetitivos, como balançar as mãos, girar ou balançar o corpo" },
       { id: "2-3-sensorial", text: "Reage de forma muito intensa (ou quase não reage) a sons, cheiros, sabores, texturas ou luz" },
-      { id: "2-3-fazdeconta", text: "Brinca pouco de faz de conta" },
+      { id: "2-3-fazdeconta", text: "Não brinca de faz de conta, como dar comidinha para a boneca, por volta dos 30 meses" },
     ],
   },
   {
@@ -123,6 +123,32 @@ export const SIGN_BANDS: readonly SignBand[] = [
 ];
 
 export const SIGN_SOURCES: readonly Source[] = [SRC.cdcActEarly, SRC.cdcAutism, SRC.sbp, SRC.oms, SRC.lei13438];
+
+/** "Próximos passos para a avaliação" — caminhos pelo SUS e pelo plano. */
+export const EVALUATION_STEPS = {
+  sus: [
+    "Marque consulta na Unidade Básica de Saúde (UBS, o “postinho”) com o pediatra ou o médico de família e conte o que você observa.",
+    "Peça uma avaliação do desenvolvimento. Se o médico concordar que é preciso investigar, ele faz o encaminhamento: para neuropediatra ou psiquiatra infantil, para um CER (Centro Especializado em Reabilitação) ou para o CAPSi (Centro de Atenção Psicossocial Infantojuvenil), conforme a organização da sua cidade.",
+    "Anote o número da solicitação e pergunte como acompanhar a fila. Se demorar sem notícia, volte à UBS.",
+  ],
+  plan: [
+    "Marque consulta com o pediatra e peça uma avaliação do desenvolvimento.",
+    "Com o pedido médico, agende o especialista (neuropediatra ou psiquiatra infantil) e as avaliações indicadas, como a de fonoaudiologia.",
+    "Se o plano demorar além dos prazos da ANS ou negar, peça a resposta por escrito e veja o guia do plano de saúde.",
+  ],
+  consult: [
+    "Leve esta lista impressa e a Caderneta da Criança.",
+    "Grave vídeos curtos do que preocupa você: a criança brincando, quando é chamada pelo nome, num momento difícil. Vídeos mostram o que nem sempre aparece no consultório.",
+    "Use o diário do app nas semanas antes da consulta: humor, sono, alimentação e crises ajudam o médico a entender o dia a dia.",
+    "Anote suas perguntas antes, para não esquecer na hora.",
+    "Se a audição da criança ainda não foi avaliada, pergunte ao pediatra sobre isso.",
+    "Quando a equipe indicar, as terapias (como fonoaudiologia e terapia ocupacional) podem começar antes do laudo final. Não é preciso esperar o diagnóstico fechado para a criança receber apoio.",
+  ],
+} as const satisfies Record<string, readonly string[]>;
+
+/** Bom saber sobre a avaliação (Lei nº 13.438/2017, que alterou o ECA). */
+export const EVALUATION_LAW_NOTE =
+  "Desde 2017, a lei determina que, nos primeiros 18 meses de vida, as consultas de acompanhamento com o pediatra usem um protocolo ou instrumento para ajudar a detectar riscos ao desenvolvimento psíquico da criança (Lei nº 13.438/2017). Você pode perguntar ao pediatra sobre isso.";
 
 export function isSignBandKey(v: unknown): v is SignBandKey {
   return typeof v === "string" && SIGN_BANDS.some((b) => b.key === v);

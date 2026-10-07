@@ -104,8 +104,8 @@ export function inviteProblemMessage(status: Exclude<InviteStatus, "VALIDO"> | "
 
 /**
  * Origem do app a partir dos cabeçalhos (x-forwarded-proto + host).
- * Só aceita host com cara de host; o protocolo só pode ser http/https
- * (http apenas para localhost). Sem host confiável → null.
+ * Só aceita host com cara de host e protocolo http/https; sem protocolo
+ * informado, usa https (http só para localhost). Sem host confiável → null.
  */
 export function buildOrigin(proto: string | null | undefined, host: string | null | undefined): string | null {
   const h = (host ?? "").split(",")[0].trim().toLowerCase();
@@ -113,7 +113,7 @@ export function buildOrigin(proto: string | null | undefined, host: string | nul
   const isLocal = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(h);
   const p = (proto ?? "").split(",")[0].trim().toLowerCase();
   const scheme = p === "https" || p === "http" ? p : isLocal ? "http" : "https";
-  return `${scheme === "http" && !isLocal ? "https" : scheme}://${h}`;
+  return `${scheme}://${h}`;
 }
 
 export function inviteUrl(origin: string, token: string): string {
@@ -122,6 +122,12 @@ export function inviteUrl(origin: string, token: string): string {
 
 function firstWord(name: string | null | undefined): string {
   return (name ?? "").trim().split(/\s+/)[0] ?? "";
+}
+
+/** Como chamar quem recebe: até duas palavras inteiras ("Vó Maria", "Fono Ana"), senão o primeiro nome. */
+function greeting(label: string | null | undefined): string {
+  const words = (label ?? "").trim().split(/\s+/).filter(Boolean);
+  return words.length <= 2 ? words.join(" ") : words[0];
 }
 
 /**
@@ -136,9 +142,9 @@ export function inviteMessage(opts: {
   url: string;
   expiresAt: Date;
 }): string {
-  const who = firstWord(opts.label);
+  const who = greeting(opts.label);
   const hi = who ? `Oi, ${who}!` : "Oi!";
-  const inviter = firstWord(opts.inviterName) || "Eu";
+  const inviter = firstWord(opts.inviterName) || "Alguém da família";
   const access =
     inviteRoleOf(opts.role) === "EDITOR"
       ? "Você vai poder ver e também registrar o dia a dia."

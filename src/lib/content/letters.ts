@@ -92,8 +92,13 @@ function fullName(d: LetterData): string {
   return v(d.childName);
 }
 
+/**
+ * Nome curto para as frases. Sem criança cadastrada vira lacuna (e não
+ * "a criança"), para não gerar "cuidar de a criança" nem frase com
+ * minúscula no começo.
+ */
 function shortName(d: LetterData): string {
-  return v(d.childShortName ?? d.childName, "a criança");
+  return v(d.childShortName ?? d.childName);
 }
 
 const isDiagnosed = (d: LetterData) => d.diagnosisStatus === "DIAGNOSTICADO" || d.diagnosisStatus === null;

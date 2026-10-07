@@ -23,6 +23,8 @@ import {
 import { ARTICLES, articleWordCount, getArticle, otherArticles, readingMinutes, searchArticles } from "./articles";
 import { BLANK, LETTERS, emptyLetterData, formatLongDate, getLetter, lettersForRight, type LetterData } from "./letters";
 import {
+  EVALUATION_LAW_NOTE,
+  EVALUATION_STEPS,
   REGRESSION_ADVICE,
   REGRESSION_SIGN,
   SIGNS_GUIDANCE,
@@ -286,6 +288,11 @@ describe("modelos de documento", () => {
     }
     // nome de quem assina em branco também vira lacuna
     expect(getLetter("escola-pei-apoio")!.build(emptyLetterData(""))).toContain(`Eu, ${BLANK}, responsável`);
+    // sem nome, a frase não fica "cuidar de a criança" nem começa com minúscula
+    const intro = getLetter("carta-apresentacao-escola")!.build(empty);
+    expect(intro).not.toContain("de a criança");
+    expect(intro).toContain(`${BLANK} é autista.`);
+    for (const l of LETTERS) expect(l.build(empty), l.key).not.toMatch(/\n\na criança/);
   });
 
   it("data por extenso no fuso de Brasília", () => {
@@ -430,5 +437,21 @@ describe("sinais de alerta", () => {
     expect(groups.map((g) => g.band.key)).toEqual(["12-18m", "3-5a"]);
     expect(groups[0].signs.map((s) => s.id)).toEqual(["12-18-apontar", "12-18-palavras"]);
     expect(groupMarkedSigns([])).toEqual([]);
+  });
+
+  it("próximos passos: SUS, plano e consulta, sem prometer nada", () => {
+    const sus = EVALUATION_STEPS.sus.join(" ");
+    expect(sus).toContain("UBS");
+    expect(sus).toMatch(/neuropediatra ou psiquiatra infantil/);
+    expect(sus).toContain("CER");
+    expect(sus).toContain("CAPSi");
+    expect(EVALUATION_STEPS.plan.join(" ")).toContain("pediatra");
+    const consult = EVALUATION_STEPS.consult.join(" ");
+    expect(consult).toContain("vídeos");
+    expect(consult).toContain("diário");
+    expect(consult).toContain("antes do laudo");
+    expect(EVALUATION_LAW_NOTE).toContain("13.438/2017");
+    const all = [sus, consult, EVALUATION_STEPS.plan.join(" ")].join(" ");
+    for (const re of FORBIDDEN) expect(all).not.toMatch(re);
   });
 });
