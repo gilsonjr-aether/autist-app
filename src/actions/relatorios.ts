@@ -15,6 +15,7 @@ import { generateReportSummary, isAiConfigured } from "@/lib/ai";
 import { loadPeopleNames, loadReportData } from "@/lib/report";
 import {
   AI_DAILY_LIMIT,
+  AI_OWNER_ONLY_MESSAGE,
   AI_WINDOW_MS,
   MAX_ACTIVE_SHARE_LINKS,
   SHARE_PERIODS,
@@ -26,9 +27,9 @@ import {
 } from "@/lib/report-utils";
 
 /*
- * Relatórios: resumo com IA (qualquer membro, com consentimento) e links de
- * leitura para a equipe (criar/cancelar exige EDITOR). Nada de conteúdo do
- * relatório vai para auditoria, logs ou URLs.
+ * Relatórios: resumo com IA (só a responsável principal, OWNER, com o
+ * consentimento dela) e links de leitura para a equipe (criar/cancelar exige
+ * EDITOR). Nada de conteúdo do relatório vai para auditoria, logs ou URLs.
  */
 
 const SHARE_PATH = "/relatorios/compartilhar";
@@ -58,8 +59,14 @@ export async function generateAiSummary(_prev: AiSummaryState, fd: FormData): Pr
     if (!isAiConfigured()) return { error: "O resumo com IA não está disponível neste momento." };
     const p = parseForm(aiSchema, fd);
     if (!p.ok) return { error: p.error };
-    // Basta ser membro da família (quem só visualiza também pode).
     const { ctx, child } = await requireChild(p.data.childId);
+    // Dado de saúde de criança só sai com o consentimento de quem responde por
+    // ela (LGPD art. 11 e 14): só a responsável principal (OWNER) gera o resumo,
+    // e vale o consentimento dela. Terapeuta, professora (VIEWER) ou quem
+    // registra (EDITOR) não enviam nada, mesmo com a opção ligada na própria conta.
+    if (ctx.role !== "OWNER") {
+      return { error: AI_OWNER_ONLY_MESSAGE };
+    }
     if (!ctx.user.aiConsent) {
       return { error: "Para usar o resumo com IA, ative essa opção em Segurança e privacidade." };
     }
@@ -72,12 +79,13 @@ export async function generateAiSummary(_prev: AiSummaryState, fd: FormData): Pr
     }
 
     const { range } = resolveReportRange(p.data.de, p.data.ate);
-    const [data, people] = await Promise.all([loadReportData(child.id, range.from, range.to), loadPeopleNames(ctx.family.id)]);
+    const [data, names] = await Promise.all([loadReportData(child.id, range.from, range.to), loadPeopleNames(ctx.family.id)]);
     if (data.patterns.totals.logs === 0) {
       return { error: "Não há registros do diário neste período para resumir. Escolha um período maior." };
     }
 
-    const payload = buildAiPayload(aiInputFromReport(data), makeNameScrubber(child, people));
+    // Tira nomes da criança, dos irmãos, da família e da equipe (sem ligar para acentos).
+    const payload = buildAiPayload(aiInputFromReport(data), makeNameScrubber(child, names.people, names.children));
     const result = await generateReportSummary(payload);
     if (!result.ok) return { error: result.error };
 

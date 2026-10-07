@@ -74,8 +74,8 @@ export default async function ShareReportPage({
         )}
 
         <Notice tone="warn" title="Antes de enviar">
-          Quem tiver o link vê o relatório, inclusive as anotações do diário. Mande só para quem cuida de {name} e cancele
-          quando não precisar mais.
+          Quem tiver o link vê o relatório do período, inclusive anotações do diário, remédios e as perguntas para a equipe
+          anotadas nesse período. Mande só para quem cuida de {name} e cancele quando não precisar mais.
         </Notice>
 
         {ctx.canEdit ? (
@@ -98,8 +98,9 @@ export default async function ShareReportPage({
         >
           {active.length === 0 ? (
             <EmptyState emoji="🔗">
-              Nenhum link ativo. Quando a terapeuta ou o médico precisar ver os registros de {name}, crie um link aqui: ele
-              para de funcionar sozinho.
+              {ctx.canEdit
+                ? `Nenhum link ativo. Quando a terapeuta ou o médico precisar ver os registros de ${name}, crie um link aqui: ele para de funcionar sozinho.`
+                : "Nenhum link ativo no momento."}
             </EmptyState>
           ) : (
             active.map((l) => {

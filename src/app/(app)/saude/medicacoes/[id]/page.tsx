@@ -22,14 +22,17 @@ import {
 import {
   DOSE_BACKFILL_DAYS,
   MED_PRESCRIBED_NOTICE,
-  adherence,
+  adherenceText,
   adherenceTone,
   clampFromKey,
   doseHistory,
   doseKey,
   isOngoing,
+  medicationAdherence,
+  skippedText,
   slotState,
   timesLabel,
+  type Adherence,
 } from "@/lib/medications";
 import { loadDoses, loadMedication, loadMemberNames } from "../../_lib/data";
 
@@ -51,7 +54,12 @@ function InfoRow({ emoji, label, children }: { emoji: string; label: string; chi
   );
 }
 
-type SearchParams = Promise<{ salvo?: string; encerrada?: string; reativada?: string }>;
+/** "1 de 1 dose dada · 1 não dada" / "Nenhuma dose prevista". */
+function adherenceSub(a: Adherence): string {
+  return [adherenceText(a), a.expected ? skippedText(a.skipped) : ""].filter(Boolean).join(" · ");
+}
+
+type SearchParams = Promise<{ salvo?: string; encerrada?: string; reativada?: string; horarios?: string }>;
 
 export default async function MedicationPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SearchParams }) {
   const { ctx, child } = await requireActiveChild();
@@ -65,12 +73,14 @@ export default async function MedicationPage({ params, searchParams }: { params:
   const todayStart = parseLocalDate(today);
   const from30 = addDays(todayStart, -29);
   const from7 = addDays(todayStart, -6);
+  const tomorrow = addDays(todayStart, 1);
   const [doses, names] = await Promise.all([
-    loadDoses(child.id, [med.id], from30, addDays(todayStart, 1)),
+    loadDoses(child.id, [med.id], from30, tomorrow),
     loadMemberNames(ctx.family.id),
   ]);
-  const a7 = adherence([med], doses, from7, now);
-  const a30 = adherence([med], doses, from30, now);
+  // Mesma regra do relatório: dias antes do cadastro e horários ainda dentro da folga não contam.
+  const a7 = medicationAdherence(med, doses, from7, tomorrow, now);
+  const a30 = medicationAdherence(med, doses, from30, tomorrow, now);
   const doseByKey = new Map(doses.map((d) => [doseKey(d.medicationId, d.scheduledAt), d]));
 
   const historyFrom = clampFromKey(toLocalDateInput(addDays(todayStart, -(HISTORY_DAYS - 1))), med.startDate);
@@ -103,13 +113,23 @@ export default async function MedicationPage({ params, searchParams }: { params:
       />
 
       <div className="space-y-7">
-        {sp.salvo && <Notice tone="pos" title="Pronto, remédio salvo!">Os horários já aparecem no painel de Saúde.</Notice>}
+        {sp.salvo && !sp.horarios && <Notice tone="pos" title="Pronto, remédio salvo!">Os horários já aparecem no painel de Saúde.</Notice>}
+        {sp.salvo && sp.horarios && (
+          <Notice tone="pos" title="Pronto, horários atualizados!">
+            Os horários novos valem a partir de {med.startDate ? formatDate(med.startDate) : "hoje"}. Os dias anteriores ficaram
+            guardados com os horários antigos e as doses marcadas, em “Encerradas” na lista de medicações.
+          </Notice>
+        )}
         {sp.encerrada && (
           <Notice tone="pos" title="Remédio encerrado.">
             Ele sai da lista do dia. O histórico de doses continua guardado aqui.
           </Notice>
         )}
-        {sp.reativada && <Notice tone="pos" title="Remédio reativado.">Os horários voltam a aparecer no painel de Saúde.</Notice>}
+        {sp.reativada && (
+          <Notice tone="pos" title="Remédio reativado.">
+            Os horários voltam a aparecer no painel de Saúde. O período anterior continua guardado, com o histórico de doses.
+          </Notice>
+        )}
 
         <Notice tone="warn">{MED_PRESCRIBED_NOTICE}</Notice>
 
@@ -166,13 +186,13 @@ export default async function MedicationPage({ params, searchParams }: { params:
               <Stat
                 label="Últimos 7 dias"
                 value={a7.pct === null ? "—" : `${a7.pct}%`}
-                sub={a7.expected ? `${a7.given} de ${a7.expected} · ${a7.skipped} não dadas` : "Nenhuma dose prevista"}
+                sub={adherenceSub(a7)}
                 tone={adherenceTone(a7.pct)}
               />
               <Stat
                 label="Últimos 30 dias"
                 value={a30.pct === null ? "—" : `${a30.pct}%`}
-                sub={a30.expected ? `${a30.given} de ${a30.expected} · ${a30.skipped} não dadas` : "Nenhuma dose prevista"}
+                sub={adherenceSub(a30)}
                 tone={adherenceTone(a30.pct)}
               />
             </div>

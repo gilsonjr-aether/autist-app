@@ -4,7 +4,7 @@ export const metadata = { title: "Política de privacidade" };
 
 export default function PrivacyPage() {
   return (
-    <PublicPage title="Política de privacidade" updated="6 de outubro de 2026">
+    <PublicPage title="Política de privacidade" updated="7 de outubro de 2026">
       <div className="notice notice-warn mb-4">
         Versão de teste (V1). Este texto deve ser revisado por profissional jurídico antes do lançamento público.
       </div>
@@ -16,7 +16,7 @@ export default function PrivacyPage() {
 
       <h2>1. Quais dados guardamos</h2>
       <ul>
-        <li><strong>Da sua conta:</strong> nome, e-mail, senha (guardada só como código irreversível), histórico de acessos (data, IP e aparelho) para sua segurança.</li>
+        <li><strong>Da sua conta:</strong> nome, e-mail, senha (guardada só como código irreversível), histórico de acessos (data, IP e aparelho) para sua segurança e o registro do que você criou ou alterou no app.</li>
         <li><strong>Da criança:</strong> nome, data de nascimento, informações de diagnóstico, ficha de cuidados, agenda, diário (humor, crises, sono, alimentação), medicações prescritas, documentos e perguntas para consultas.</li>
         <li><strong>Do seu bem-estar:</strong> os check-ins de autocuidado são pessoais e não aparecem para mais ninguém da família.</li>
       </ul>
@@ -35,28 +35,78 @@ export default function PrivacyPage() {
       <h2>4. Como protegemos</h2>
       <ul>
         <li>Conexão sempre criptografada (HTTPS).</li>
-        <li>Anotações, ficha da criança e dados de saúde em texto livre são <strong>criptografados no banco</strong> (AES-256).</li>
+        <li>
+          Estes campos são guardados <strong>criptografados no banco</strong> (AES-256): a ficha da criança (do que gosta, o
+          que incomoda, perfil sensorial, o que acalma, como se comunicar, alergias, observações de saúde e plano de saúde com o
+          número da carteirinha); no diário, o que aconteceu antes, o que a criança fez e como terminou cada crise, e as
+          anotações dos registros e das conquistas; as observações de compromissos, contatos da equipe, medicações, documentos
+          e direitos; as perguntas para a consulta e as respostas; as anotações do Cuidar de mim; e o segredo da verificação
+          em duas etapas.
+        </li>
+        <li>
+          Os demais dados ficam no banco <strong>sem essa camada extra de criptografia</strong>, protegidos pelo controle de
+          acesso descrito abaixo. Por exemplo: nome, data de nascimento, diagnóstico e escola da criança; título, local e
+          profissional dos compromissos; nome, dose, horários e quem receitou cada medicação; tipo, título, emissor e validade
+          dos documentos; nomes e telefones da equipe; humor, sono, alimentação, gatilhos e o que ajudou no diário; alimentos,
+          rotinas e títulos das conquistas.
+        </li>
         <li>Senha com hash bcrypt, bloqueio após tentativas erradas, verificação em duas etapas opcional e código de recuperação.</li>
         <li>Cada pessoa convidada tem um papel (editar ou só visualizar) e todo acesso é conferido no servidor.</li>
         <li>Registro de quem criou ou alterou informações dentro da família.</li>
       </ul>
 
       <h2>5. Compartilhamento</h2>
+      <p>Os dados da família são vistos por:</p>
+      <ul>
+        <li>quem você convidar para a família, de acordo com o papel de cada pessoa;</li>
+        <li>
+          quem receber um link de relatório que alguém da família criar (com prazo de validade e que pode ser cancelado a
+          qualquer momento). Os links criados por quem sai da família, é removido ou passa a só visualizar são cancelados na hora;
+        </li>
+        <li>
+          o serviço de calendário em que alguém da família assinar a agenda (Google, Apple, Outlook etc.). Esse serviço busca
+          um <strong>link secreto</strong> e guarda, nos servidores dele, o título, o horário, o local e o profissional de cada
+          compromisso, com o apelido ou o primeiro nome da criança. Quem tiver o link vê a agenda sem entrar no app, por isso
+          ele só aparece para quem pode registrar e editar. A pessoa responsável principal pode trocar o link em Agenda › Agenda
+          no celular, e ele é trocado sozinho quando alguém que podia vê-lo sai da família, é removido ou passa a só visualizar. As
+          observações dos compromissos nunca vão para o calendário.
+        </li>
+      </ul>
       <p>
-        Os dados só são vistos por quem você convidar para a família e por quem receber um link de relatório
-        que você criar (com prazo de validade e que pode ser cancelado a qualquer momento).
-        A infraestrutura usa fornecedores de nuvem (hospedagem e banco de dados) que tratam os dados apenas
-        para nos prestar o serviço.
+        A infraestrutura usa fornecedores de nuvem (hospedagem e banco de dados) que tratam os dados apenas para nos prestar o
+        serviço.
       </p>
       <p>
-        <strong>Inteligência artificial (opcional):</strong> o resumo automático de relatórios só funciona se
-        você ativar o consentimento específico em Segurança e privacidade. Nesse caso enviamos ao provedor de
-        IA um resumo do período <strong>sem o nome da criança</strong>, apenas para gerar o texto. Você pode
-        desativar quando quiser.
+        <strong>Inteligência artificial (opcional):</strong> o resumo automático de relatórios vem desligado. Só a pessoa
+        responsável principal da família pode pedir um resumo, e só depois de ativar o consentimento específico em Segurança e
+        privacidade. A cada resumo, enviamos à <strong>Anthropic</strong> (empresa dos Estados Unidos que faz o assistente
+        Claude):
+      </p>
+      <ul>
+        <li>idade, situação do diagnóstico, nível de suporte e forma de comunicação da criança;</li>
+        <li>os números do período: crises, humor, sono, alimentação, conquistas e registros de saúde;</li>
+        <li>
+          até 30 registros de crise, cada um com data, hora, dia da semana, local, intensidade, duração, gatilhos e o que
+          ajudou, além de trechos (até 300 caracteres) do que aconteceu antes, do que a criança fez e de como terminou.
+        </li>
+      </ul>
+      <p>
+        <strong>Não enviamos o nome da criança nem o de outras pessoas:</strong> os nomes cadastrados no app são tirados dos
+        textos antes do envio. Outros detalhes que você escreveu nos trechos de crise vão como estão. Os dados servem apenas
+        para gerar o texto, e o resumo não fica salvo no app. Como os servidores da Anthropic ficam fora do Brasil, esse envio é
+        uma <strong>transferência internacional de dados sensíveis</strong>, feita somente com o seu consentimento específico e
+        em destaque (LGPD, art. 33, VIII). Você pode desativar quando quiser. Depois disso, nada mais é enviado.
       </p>
 
       <h2>6. Seus direitos</h2>
-      <p>Pelo app você pode, a qualquer momento: ver e corrigir seus dados, <strong>baixar uma cópia completa</strong> (portabilidade) e <strong>excluir sua conta</strong> e os dados da família de que você é responsável principal. Também pode pedir informações sobre o tratamento pelo contato abaixo.</p>
+      <p>Pelo app você pode, a qualquer momento: ver e corrigir seus dados, <strong>baixar uma cópia dos seus dados</strong> (portabilidade) e <strong>excluir sua conta</strong> e os dados da família de que você é responsável principal. Também pode pedir informações sobre o tratamento pelo contato abaixo.</p>
+      <p>
+        A cópia traz a sua conta, os check-ins do Cuidar de mim, o histórico de acessos ainda guardado, o registro do que você
+        fez no app, os convites que você criou e todos os dados de cuidado das famílias em que você registra ou edita. Ficam de
+        fora, de propósito: senhas, códigos de segurança e os links secretos (convites, relatórios e calendário); e os dados de
+        cuidado das famílias em que você só visualiza, que pertencem a quem cuida da criança (essas famílias aparecem só com o
+        nome e o seu papel).
+      </p>
 
       <h2>7. Por quanto tempo guardamos</h2>
       <p>Enquanto a conta existir. Ao excluir, os dados são apagados do banco de dados principal. Registros de acesso podem ser mantidos por até 6 meses, como exige o Marco Civil da Internet.</p>

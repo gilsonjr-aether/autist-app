@@ -722,7 +722,7 @@ function Conquests({ data }: { data: ReportData }) {
 function Questions({ data }: { data: ReportData }) {
   if (data.questions.length === 0) return null;
   return (
-    <Section id="perguntas" title="Perguntas pendentes para a equipe" emoji="❓" footer="Dúvidas anotadas pela família que ainda não tiveram resposta.">
+    <Section id="perguntas" title="Perguntas pendentes para a equipe" emoji="❓" footer="Dúvidas anotadas pela família neste período que ainda não tiveram resposta.">
       <ol className="space-y-3 list-decimal pl-5">
         {data.questions.map((q) => (
           <li key={q.id} className="break-inside-avoid pl-1">

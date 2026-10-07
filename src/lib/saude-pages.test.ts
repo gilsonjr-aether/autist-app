@@ -95,6 +95,8 @@ import MedicationPage from "@/app/(app)/saude/medicacoes/[id]/page";
 import DocumentsPage from "@/app/(app)/saude/documentos/page";
 import TeamPage from "@/app/(app)/saude/equipe/page";
 import QuestionsPage from "@/app/(app)/saude/perguntas/page";
+import NewContactPage from "@/app/(app)/saude/equipe/novo/page";
+import DeleteChildPage from "@/app/(app)/crianca/excluir/[id]/page";
 
 const render = async (p: Promise<ReactElement>) => renderToStaticMarkup(await p);
 const sp = <T,>(v: T) => Promise.resolve(v);
@@ -183,9 +185,69 @@ describe("criança", () => {
     expect(html).toContain("trens");
     expect(html).toContain("abafador");
     expect(html).not.toContain("dipirona");
-    expect(html).toContain("Responsável");
+    // Rede de apoio não vira "Responsável" (papel de guarda) no cartão entregue fora da família
+    expect(html).toContain("Vó Lia</span><span class=\"text-muted text-[0.9rem]\"> · Rede de apoio");
+    expect(html).not.toContain("Responsável");
     expect(html).toContain('href="tel:+5511987654321"');
     expect(m.prisma.contact.findMany.mock.calls[0][0]?.where).toMatchObject({ familyId: "fam1", isEmergency: true });
+  });
+
+  it("cartão mostra a data das informações, não a de hoje, e o cadastro de contato volta para ele", async () => {
+    const old = m.child.updatedAt;
+    m.child.updatedAt = parseLocalDateTime("2025-03-10", "12:00");
+    try {
+      m.prisma.contact.findMany.mockResolvedValueOnce([
+        { id: "k1", name: "Vó Lia", kind: "REDE_APOIO", phone: "1", isEmergency: true, updatedAt: parseLocalDateTime("2025-06-02", "09:00") },
+      ]);
+      const html = await render(CardPage({ searchParams: sp({}) }));
+      expect(html).toContain("informações atualizadas em 02/06/2025");
+      m.prisma.contact.findMany.mockResolvedValueOnce([]);
+      const empty = await render(CardPage({ searchParams: sp({}) }));
+      expect(empty).toContain("informações atualizadas em 10/03/2025");
+      expect(empty).toContain('href="/saude/equipe/novo?tipo=REDE_APOIO&amp;emergencia=1&amp;voltar=/crianca/cartao"');
+    } finally {
+      m.child.updatedAt = old;
+    }
+  });
+
+  it("excluir dados: editar oferece só para OWNER; a tela pede o nome e mostra o que sai", async () => {
+    const owner = await render(EditChildPage());
+    expect(owner).toContain('href="/crianca/excluir/child1"');
+    m.prisma.child.findFirst.mockResolvedValueOnce({
+      id: "child1",
+      name: "Theo Souza",
+      nickname: "Theo",
+      emoji: "🧩",
+      archivedAt: null,
+      _count: { logs: 12, milestones: 1, medications: 2, documents: 0, events: 3, routines: 1, questions: 0, shareLinks: 1 },
+    });
+    const page = await render(DeleteChildPage({ params: sp({ id: "child1" }) }));
+    expect(m.prisma.child.findFirst.mock.calls.at(-1)?.[0]?.where).toEqual({ id: "child1", familyId: "fam1" });
+    expect(page).toContain("Para confirmar, digite o nome: Theo Souza");
+    expect(page).toContain('name="confirmName"');
+    expect(page).toContain("12 registros no diário");
+    expect(page).toContain("1 conquista");
+    expect(page).toContain("1 link de relatório");
+    m.prisma.child.findFirst.mockResolvedValueOnce(null);
+    await expect(DeleteChildPage({ params: sp({ id: "outra" }) })).rejects.toThrow("notFound");
+
+    m.ctx.isOwner = false;
+    m.ctx.role = "EDITOR";
+    const editor = await render(EditChildPage());
+    expect(editor).not.toContain("/crianca/excluir/");
+    const blocked = await render(DeleteChildPage({ params: sp({ id: "child1" }) }));
+    expect(blocked).toContain("Só a responsável principal pode excluir");
+    expect(blocked).not.toContain('name="confirmName"');
+  });
+
+  it("arquivadas oferecem restaurar e excluir", async () => {
+    m.prisma.child.findMany.mockResolvedValueOnce([
+      { id: "child2", name: "Ana Souza", nickname: null, emoji: "🌟", color: "#3b82a0", archivedAt: new Date() },
+    ]);
+    const html = await render(ChildPage({ searchParams: sp({ excluida: "1" }) }));
+    expect(html).toContain("Restaurar");
+    expect(html).toContain('href="/crianca/excluir/child2"');
+    expect(html).toContain("Dados excluídos.");
   });
 });
 
@@ -212,6 +274,51 @@ describe("saúde", () => {
     expect(viewer).not.toContain("Desfazer");
     m.prisma.medication.findMany.mockResolvedValue([]);
     m.prisma.medicationDose.findMany.mockResolvedValue([]);
+  });
+
+  it("painel usa singular com um documento e um horário", async () => {
+    m.prisma.medication.findMany.mockResolvedValueOnce([{ ...med, times: ["08:00"] }]);
+    m.prisma.medicationDose.findMany.mockResolvedValueOnce([
+      { medicationId: "med1", scheduledAt: parseLocalDateTime(today, "08:00"), status: "DADA", givenAt: new Date(), authorId: "u1" },
+    ]);
+    m.prisma.childDocument.findMany.mockResolvedValueOnce([
+      { id: "d1", childId: "child1", kind: "LAUDO", title: "Laudo", issuer: null, issuedAt: null, expiresAt: null, location: null, notes: null, createdAt: new Date(), updatedAt: new Date() },
+    ]);
+    const html = await render(HealthPage());
+    expect(html).toContain("1 de 1 marcada<");
+    expect(html).toContain("1 guardado<");
+    expect(html).not.toContain("1 guardados");
+  });
+
+  it("adesão das telas não conta dias antes do cadastro (mesma regra do relatório) e usa plural certo", async () => {
+    // Receita começou há 10 dias, mas o remédio foi cadastrado agora: os dias antes do cadastro não viram 0%.
+    const fresh = { ...med, times: ["00:00"], createdAt: new Date() };
+    m.prisma.medication.findMany.mockResolvedValueOnce([fresh]);
+    const list = await render(MedicationsPage({ searchParams: sp({}) }));
+    expect(list).not.toContain("0 de 7");
+    expect(list).not.toContain("0 de 10");
+    // Cadastrado há 3 dias, com as doses dadas: 1 de 1 por dia
+    const created = addDays(parseLocalDate(today), -2);
+    const one = { ...med, times: ["00:00"], createdAt: created };
+    const doses = [0, 1, 2].map((i) => ({
+      medicationId: "med1",
+      scheduledAt: parseLocalDateTime(toLocalDateInput(addDays(created, i)), "00:00"),
+      status: i === 1 ? "PULADA" : "DADA",
+      givenAt: null,
+      authorId: null,
+    }));
+    m.prisma.medication.findFirst.mockResolvedValueOnce(one);
+    m.prisma.medicationDose.findMany.mockResolvedValueOnce(doses);
+    const detail = await render(MedicationPage({ params: sp({ id: "med1" }), searchParams: sp({}) }));
+    expect(detail).toContain("2 de 3 doses dadas · 1 não dada");
+    expect(detail).not.toContain("não dadas");
+  });
+
+  it("aviso depois de trocar os horários", async () => {
+    m.prisma.medication.findFirst.mockResolvedValueOnce({ ...med, startDate: parseLocalDate(today) });
+    const detail = await render(MedicationPage({ params: sp({ id: "med1" }), searchParams: sp({ salvo: "1", horarios: "1" }) }));
+    expect(detail).toContain("Pronto, horários atualizados!");
+    expect(detail).toContain("Encerradas");
   });
 
   it("medicações: aviso fixo, adesão e detalhes", async () => {
@@ -241,6 +348,25 @@ describe("saúde", () => {
     expect(html).toContain("Laudo neuro");
     expect(html).toContain("Vencido");
     expect(html).toContain("pasta azul");
+  });
+
+  it("documentos: VIEWER não recebe convite para tocar e cadastrar", async () => {
+    const owner = await render(DocumentsPage({ searchParams: sp({}) }));
+    expect(owner).toContain("Toque em um item que falta para cadastrar.");
+    asViewer();
+    const viewer = await render(DocumentsPage({ searchParams: sp({}) }));
+    expect(viewer).not.toContain("Toque em um item que falta para cadastrar.");
+  });
+
+  it("novo contato aceita voltar só para telas da lista", async () => {
+    const fromCard = await render(NewContactPage({ searchParams: sp({ tipo: "REDE_APOIO", emergencia: "1", voltar: "/crianca/cartao" }) }));
+    expect(fromCard).toContain('href="/crianca/cartao"');
+    expect(fromCard).toContain("Cartão");
+    expect(fromCard).toContain('name="voltar" value="/crianca/cartao"');
+    const evil = await render(NewContactPage({ searchParams: sp({ voltar: "https://mal.example" }) }));
+    expect(evil).not.toContain("mal.example");
+    expect(evil).toContain('href="/saude/equipe"');
+    expect(evil).not.toContain('name="voltar"');
   });
 
   it("equipe: agrupada, com WhatsApp e ligar", async () => {

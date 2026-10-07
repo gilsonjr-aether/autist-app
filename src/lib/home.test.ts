@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseLocalDateTime } from "./dates";
+import { parseLocalDate, parseLocalDateTime } from "./dates";
 import {
   EMERGENCY_NUMBERS,
   capitalize,
@@ -7,6 +7,7 @@ import {
   crisisTrend,
   currentPeriod,
   docsAlertText,
+  docsNeedingAttention,
   dosesSummary,
   firstName,
   firstSteps,
@@ -129,6 +130,45 @@ describe("remédios, documentos e perguntas", () => {
     expect(docsAlertText(1, 2)).toBe("1 documento vencido e 2 vencendo nos próximos 30 dias");
     expect(docsAlertText(0, 0)).toBe("");
   });
+  it("documento vencido some quando outro do mesmo tipo, mais novo, ainda vale", () => {
+    const now = at("10:00", "2026-10-06");
+    const doc = (title: string, kind: string, expires: string | null, created: string) => ({
+      title,
+      kind,
+      expiresAt: expires ? parseLocalDate(expires) : null,
+      createdAt: parseLocalDate(created),
+    });
+    const docs = [
+      doc("Receita julho", "RECEITA", "2026-07-31", "2026-07-01"),
+      doc("Receita agosto", "RECEITA", "2026-08-31", "2026-08-01"),
+      doc("Receita setembro", "RECEITA", "2026-09-30", "2026-09-01"),
+      doc("Receita outubro", "RECEITA", "2026-12-31", "2026-10-01"),
+      doc("Laudo antigo", "LAUDO", "2026-09-01", "2025-01-01"),
+      doc("CIPTEA", "CIPTEA", "2026-10-20", "2025-10-20"),
+      doc("Outro A", "OUTRO", "2026-09-01", "2026-01-01"),
+      doc("Outro B", "OUTRO", null, "2026-05-01"),
+    ];
+    // 3 receitas antigas cobertas pela de outubro; laudo sem substituto; CIPTEA vencendo; "Outro" não cobre "Outro".
+    expect(docsNeedingAttention(docs, now).map((d) => d.title)).toEqual(["Laudo antigo", "CIPTEA", "Outro A"]);
+  });
+
+  it("documento que vale por menos tempo (ou vencido) não cobre um vencido mais novo", () => {
+    const now = at("10:00", "2026-10-06");
+    const docs = [
+      { title: "Nova vencida", kind: "RECEITA", expiresAt: parseLocalDate("2026-10-01"), issuedAt: parseLocalDate("2026-09-01") },
+      { title: "Velha vencida", kind: "RECEITA", expiresAt: parseLocalDate("2026-08-01"), issuedAt: parseLocalDate("2026-07-01") },
+    ];
+    expect(docsNeedingAttention(docs, now).map((d) => d.title)).toEqual(["Nova vencida", "Velha vencida"]);
+    // emitida antes do vencido: não é a renovação dele
+    const old = [
+      { title: "Vencida", kind: "LAUDO", expiresAt: parseLocalDate("2026-09-01"), issuedAt: parseLocalDate("2026-03-01") },
+      { title: "Sem validade, mais antiga", kind: "LAUDO", expiresAt: null, issuedAt: parseLocalDate("2025-01-01") },
+    ];
+    expect(docsNeedingAttention(old, now).map((d) => d.title)).toEqual(["Vencida"]);
+    const renewed = [old[0], { ...old[1], issuedAt: parseLocalDate("2026-09-15") }];
+    expect(docsNeedingAttention(renewed, now)).toEqual([]);
+  });
+
   it("perguntas", () => {
     expect(questionsText(1)).toBe("1 pergunta anotada para a próxima consulta");
     expect(questionsText(4)).toBe("4 perguntas anotadas para a próxima consulta");
@@ -280,6 +320,12 @@ describe("menu Mais", () => {
       "/seguranca",
     ]);
     expect(groups[0].items[0].subtitle).toBe("Tudo sobre Leo num lugar só");
+    // mesmos nomes das telas de destino
+    const titleOf = (href: string) => groups.flatMap((g) => g.items).find((i) => i.href === href)!.title;
+    expect(titleOf("/diario/alimentos")).toBe("Seletividade alimentar");
+    expect(titleOf("/saude/equipe")).toBe("Equipe");
+    expect(titleOf("/saude/medicacoes")).toBe("Medicações");
+    expect(titleOf("/agenda/assinar")).toBe("Agenda no celular");
     expect(groups.every((g) => g.items.every((i) => i.emoji && i.title && i.subtitle))).toBe(true);
   });
 

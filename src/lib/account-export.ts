@@ -31,13 +31,17 @@ import {
   type Option,
 } from "./constants";
 import { getRight } from "./content/rights";
-import { THEMES, canExportFamily, describeDevice, loginReasonLabel } from "./account";
+import { THEMES, canExportFamily, describeDevice, loginReasonLabel, securityChangeLabel } from "./account";
+import { activityPhrase } from "./familia-activity";
+import { inviteStatus, type InviteStatus } from "./invites";
 
 /*
  * "Baixar meus dados" (LGPD art. 18: acesso e portabilidade).
  *
  * O que entra: a conta (sem hashes nem segredos), os check-ins pessoais do
- * Cuidar de mim, o histórico de acessos e, para cada família em que a pessoa
+ * Cuidar de mim, o histórico de acessos (tudo o que ainda está guardado: a
+ * retenção é de 6 meses), o registro de atividade da pessoa (AuditLog), os
+ * convites que ela criou (sem o token) e, para cada família em que a pessoa
  * é OWNER ou EDITOR, todos os dados de cuidado com os campos cifrados já
  * abertos. Famílias em que a pessoa só visualiza aparecem só como
  * participação (nome e papel), sem os dados.
@@ -48,7 +52,13 @@ import { THEMES, canExportFamily, describeDevice, loginReasonLabel } from "./acc
  */
 
 export const EXPORT_FORMAT_VERSION = 1;
-export const LOGIN_HISTORY_LIMIT = 1000;
+
+const INVITE_STATUS_TEXT: Record<InviteStatus, string> = {
+  VALIDO: "Esperando resposta",
+  USADO: "Aceito",
+  CANCELADO: "Cancelado",
+  EXPIRADO: "Expirado",
+};
 
 export type ExportUser = {
   id: string;
@@ -467,7 +477,7 @@ async function exportFamily(family: { id: string; name: string; createdAt: Date 
 // ───────────────────────── Documento completo ─────────────────────────
 
 export async function buildAccountExport(user: ExportUser, now: Date = new Date()): Promise<JsonObject> {
-  const [memberships, selfCare, logins] = await Promise.all([
+  const [memberships, selfCare, logins, activity, invites] = await Promise.all([
     prisma.membership.findMany({
       where: { userId: user.id },
       select: { role: true, relation: true, createdAt: true, family: { select: { id: true, name: true, createdAt: true } } },
@@ -478,13 +488,36 @@ export async function buildAccountExport(user: ExportUser, now: Date = new Date(
       select: { createdAt: true, energy: true, stress: true, sleep: true, support: true, note: true },
       orderBy: { createdAt: "asc" },
     }),
+    // Sem limite de quantidade: a retenção (6 meses) já apaga os antigos. Inclui os
+    // bloqueios por "muitas tentativas" com o e-mail dela (gravados sem userId), como em Acessos.
     prisma.loginEvent.findMany({
-      where: { userId: user.id },
+      where: { OR: [{ userId: user.id }, { userId: null, email: user.email.toLowerCase(), reason: "RATE_LIMIT" }] },
       select: { createdAt: true, success: true, reason: true, ip: true, userAgent: true },
       orderBy: { createdAt: "desc" },
-      take: LOGIN_HISTORY_LIMIT,
+    }),
+    // O que a própria pessoa fez (inclui consentimentos e exportações). O resumo nunca tem dado sensível.
+    prisma.auditLog.findMany({
+      where: { userId: user.id },
+      select: { action: true, entity: true, summary: true, familyId: true, createdAt: true },
+      orderBy: { createdAt: "desc" },
+    }),
+    // Convites que ela criou, sem tokenHash.
+    prisma.invite.findMany({
+      where: { createdById: user.id },
+      select: {
+        label: true,
+        role: true,
+        relation: true,
+        createdAt: true,
+        expiresAt: true,
+        usedAt: true,
+        revokedAt: true,
+        family: { select: { name: true } },
+      },
+      orderBy: { createdAt: "desc" },
     }),
   ]);
+  const familyNames = new Map(memberships.map((m) => [m.family.id, m.family.name]));
 
   const families: JsonObject[] = [];
   for (const m of memberships) {
@@ -499,6 +532,8 @@ export async function buildAccountExport(user: ExportUser, now: Date = new Date(
       observacoes: [
         "Cópia dos dados da sua conta e das famílias em que você registra ou edita.",
         "Famílias em que você só visualiza aparecem em conta.participacoes, sem os dados de cuidado.",
+        "historicoDeAcessos traz todos os acessos ainda guardados (ficam no máximo 6 meses).",
+        "atividade é o que você fez no app; convitesCriados não traz o link (ele só aparece uma vez, para quem convidou).",
         "Datas no padrão ISO 8601, em UTC. Horário de Brasília = UTC−3.",
         "Este arquivo tem dados sensíveis de saúde e não tem senha. Guarde em lugar seguro.",
       ],
@@ -535,6 +570,27 @@ export async function buildAccountExport(user: ExportUser, now: Date = new Date(
       ip: l.ip,
       aparelho: describeDevice(l.userAgent).label,
       navegadorCompleto: l.userAgent,
+    })),
+    atividade: activity.map((a) =>
+      compact({
+        quando: iso(a.createdAt),
+        oQueFez: a.entity === "User" ? securityChangeLabel(a.action, a.summary) : activityPhrase({ action: a.action, entity: a.entity }),
+        detalhe: a.summary,
+        familia: a.familyId ? (familyNames.get(a.familyId) ?? "Família de que você não participa mais") : null,
+        acao: a.action,
+        area: a.entity,
+      })
+    ),
+    convitesCriados: invites.map((i) => ({
+      familia: i.family.name,
+      paraQuem: i.label,
+      relacao: label(RELATIONS, i.relation),
+      papel: label(ROLES, i.role),
+      situacao: INVITE_STATUS_TEXT[inviteStatus(i, now)],
+      criadoEm: iso(i.createdAt),
+      validoAte: iso(i.expiresAt),
+      aceitoEm: iso(i.usedAt),
+      canceladoEm: iso(i.revokedAt),
     })),
     familias: families,
   };

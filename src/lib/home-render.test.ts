@@ -203,6 +203,8 @@ describe("atalhos e emergência", () => {
     expect(html).toContain("193 Bombeiros");
     expect(html).toContain("188 CVV");
     expect(html).toContain("Emergência");
+    // parada no fim da tela: não gruda por cima dos botões durante a rolagem
+    expect(html).not.toMatch(/sticky|fixed|z-30|pointer-events/);
   });
 });
 

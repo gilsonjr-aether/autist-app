@@ -1,3 +1,4 @@
+import { docsNeedingAttention } from "@/lib/home-logic";
 import Link from "next/link";
 import { requireActiveChild } from "@/lib/access";
 import { Card, EmptyState, HealthDisclaimer, List, PageHeader } from "@/components/ui";
@@ -44,12 +45,13 @@ export default async function HealthPage() {
   );
   const doseByKey = new Map(doses.map((d) => [doseKey(d.medicationId, d.scheduledAt), d]));
   const ongoing = meds.filter((m) => isOngoing(m, today));
-  const attention = sortByUrgency(docs.filter((d) => needsAttention(d.expiresAt, now)), now);
+  // documento vencido que já foi substituído por outro mais novo do mesmo tipo não gera alerta
+  const attention = sortByUrgency(docsNeedingAttention(docs, now), now);
   const done = slots.filter((s) => doseByKey.has(s.key)).length;
 
   const tiles = [
     { href: "/saude/medicacoes", emoji: "💊", label: "Medicações", sub: ongoing.length ? `${ongoing.length} em uso` : "Nenhuma em uso" },
-    { href: "/saude/documentos", emoji: "📄", label: "Documentos", sub: docs.length ? `${docs.length} guardados` : "Laudo, receitas, CIPTEA" },
+    { href: "/saude/documentos", emoji: "📄", label: "Documentos", sub: docs.length ? `${docs.length} ${docs.length === 1 ? "guardado" : "guardados"}` : "Laudo, receitas, CIPTEA" },
     { href: "/saude/equipe", emoji: "👥", label: "Equipe", sub: contacts.length ? `${contacts.length} ${contacts.length === 1 ? "contato" : "contatos"}` : "Terapeutas e médicos" },
     { href: "/saude/perguntas", emoji: "❓", label: "Perguntas", sub: pendingCount ? `${pendingCount} para a consulta` : "Para a próxima consulta" },
   ];
@@ -66,7 +68,7 @@ export default async function HealthPage() {
             </h2>
             {slots.length > 0 && (
               <span className="text-[0.8rem] text-muted num mr-1">
-                {done} de {slots.length} marcadas
+                {`${done} de ${slots.length} ${slots.length === 1 ? "marcada" : "marcadas"}`}
               </span>
             )}
           </div>

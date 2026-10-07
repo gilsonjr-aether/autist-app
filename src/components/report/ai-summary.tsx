@@ -9,7 +9,8 @@ import { SummaryText } from "./summary-text";
 
 /**
  * Bloco "Resumo com IA" de /relatorios/ver. Só é montado quando a chave da
- * API existe e a pessoa deu consentimento. O texto vive só nesta tela.
+ * API existe e quem vê é a responsável principal (OWNER) com consentimento
+ * dado. O texto vive só nesta tela.
  */
 export function AiSummary({
   childId,

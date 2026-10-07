@@ -12,6 +12,12 @@
  * (a action de encerrar grava o dia de hoje), para que o histórico e a
  * adesão dos dias em que ele foi usado continuem certos. Encerrado sem
  * `endDate` não tem nenhum horário previsto.
+ *
+ * Histórico estável: os horários (`times`) de um registro valem para TODOS
+ * os dias dele. Por isso, trocar os horários de um remédio em uso que já
+ * tem doses marcadas, ou reativar um remédio que parou antes de hoje, não
+ * mexe no registro antigo: ele fica encerrado com os horários de antes e um
+ * registro novo começa (ver scheduleChangeDay e resumePlan).
  */
 
 import { addDays, parseLocalDate, parseLocalDateTime, toLocalDateInput } from "./dates";
@@ -28,6 +34,12 @@ export const DOSE_BACKFILL_DAYS = 30;
 /** Janela (minutos) em que a dose aparece como "Está na hora". */
 export const DUE_WINDOW_MIN = 30;
 
+/**
+ * Minutos depois do horário em que uma dose sem marcação passa a contar
+ * como prevista na adesão (igual à janela "Está na hora").
+ */
+export const DOSE_GRACE_MIN = DUE_WINDOW_MIN;
+
 export type MedicationLike = {
   id: string;
   times: readonly string[];
@@ -35,6 +47,9 @@ export type MedicationLike = {
   startDate: Date | null;
   endDate: Date | null;
 };
+
+/** Para a adesão: o dia do cadastro no app (antes dele ninguém tinha como marcar). */
+export type MedicationForAdherence = MedicationLike & { createdAt: Date };
 
 export type DoseLike = { medicationId: string; scheduledAt: Date; status: string };
 
@@ -71,7 +86,7 @@ export function timesLabel(times: readonly string[]): string {
 /* ───────────── Dias ───────────── */
 
 /** O remédio está valendo neste dia (chave local "YYYY-MM-DD")? */
-export function isScheduledOn(med: MedicationLike, dayKey: string): boolean {
+export function isScheduledOn(med: Pick<MedicationLike, "active" | "startDate" | "endDate">, dayKey: string): boolean {
   if (!med.active && !med.endDate) return false;
   if (med.startDate && dayKey < toLocalDateInput(med.startDate)) return false;
   if (med.endDate && dayKey > toLocalDateInput(med.endDate)) return false;
@@ -144,56 +159,106 @@ export function isRealSlot(med: MedicationLike, dayKey: string, time: string): b
 /* ───────────── Adesão ───────────── */
 
 export type Adherence = {
-  /** Doses previstas no período (que já chegaram ou já foram marcadas). */
+  /** Doses previstas no período (que já passaram da folga ou já foram marcadas). */
   expected: number;
   /** Marcadas como dadas. */
   given: number;
   /** Marcadas como "não foi dada". */
   skipped: number;
-  /** Previstas sem nenhuma marcação. */
-  missing: number;
+  /** Previstas sem nenhuma marcação (não quer dizer que não foram dadas). */
+  unmarked: number;
   /** % de doses dadas sobre as previstas (null quando não há doses previstas). */
   pct: number | null;
 };
 
-/**
- * Adesão no período [from, to): dadas ÷ previstas.
- * - Conta só horários em que o remédio estava valendo (início, fim, ativo).
- * - Um horário que ainda não chegou (>= to) só conta se já foi marcado
- *   (ex.: dose dada um pouco antes do horário).
- * - Marcações de horários que não existem mais (horário mudou) são ignoradas.
- */
-export function adherence(
-  meds: readonly MedicationLike[],
-  doses: readonly DoseLike[],
-  from: Date,
-  to: Date
-): Adherence {
-  let expected = 0;
-  let given = 0;
-  let skipped = 0;
-  if (to.getTime() > from.getTime()) {
-    const byKey = doseMap(doses);
-    const days = dayKeysBetween(toLocalDateInput(from), toLocalDateInput(new Date(to.getTime() - 1)));
-    for (const day of days) {
-      for (const slot of slotsForDay(meds, day)) {
-        const at = slot.scheduledAt.getTime();
-        if (at < from.getTime()) continue;
-        const status = byKey.get(slot.key);
-        if (at >= to.getTime() && !status) continue;
-        expected++;
-        if (status === "DADA") given++;
-        else if (status === "PULADA") skipped++;
-      }
-    }
-  }
+function finishAdherence(expected: number, given: number, skipped: number): Adherence {
   return {
     expected,
     given,
     skipped,
-    missing: expected - given - skipped,
+    unmarked: Math.max(0, expected - given - skipped),
     pct: expected ? Math.round((given / expected) * 100) : null,
   };
+}
+
+/**
+ * Adesão de UM remédio em [from, to): doses dadas ÷ doses previstas.
+ * É a regra única do app: telas de Saúde e relatório (report-utils) usam
+ * esta função.
+ * - Previstas = cada horário de `times` em cada dia em que o remédio valia
+ *   (início, fim, encerrado).
+ * - Horário que ainda não chegou (com folga de DOSE_GRACE_MIN depois de
+ *   `now`) só conta se já foi marcado (ex.: dose dada um pouco antes).
+ * - Dias antes de o remédio ser cadastrado no app só contam se tiverem
+ *   marcação (ninguém tinha como marcar antes).
+ * - Marcações de horários que não existem mais neste registro são ignoradas.
+ */
+export function medicationAdherence(
+  med: MedicationForAdherence,
+  doses: readonly DoseLike[],
+  from: Date,
+  to: Date,
+  now: Date = new Date()
+): Adherence {
+  const times = sortTimes(med.times);
+  if (times.length === 0 || to.getTime() <= from.getTime()) return finishAdherence(0, 0, 0);
+  const marks = new Map<number, string>();
+  for (const d of doses) if (d.medicationId === med.id) marks.set(d.scheduledAt.getTime(), d.status);
+  const createdKey = toLocalDateInput(med.createdAt);
+  const cutoff = now.getTime() - DOSE_GRACE_MIN * 60_000;
+  let expected = 0;
+  let given = 0;
+  let skipped = 0;
+  for (const day of dayKeysBetween(toLocalDateInput(from), toLocalDateInput(new Date(to.getTime() - 1)))) {
+    if (!isScheduledOn(med, day)) continue;
+    for (const time of times) {
+      const at = parseLocalDateTime(day, time).getTime();
+      if (at < from.getTime() || at >= to.getTime()) continue;
+      const status = marks.get(at);
+      const marked = status === "DADA" || status === "PULADA";
+      if (!marked && (at > cutoff || day < createdKey)) continue;
+      expected++;
+      if (status === "DADA") given++;
+      else if (status === "PULADA") skipped++;
+    }
+  }
+  return finishAdherence(expected, given, skipped);
+}
+
+/** Soma a adesão de vários remédios. */
+export function combineAdherence(list: readonly Adherence[]): Adherence {
+  let expected = 0;
+  let given = 0;
+  let skipped = 0;
+  for (const a of list) {
+    expected += a.expected;
+    given += a.given;
+    skipped += a.skipped;
+  }
+  return finishAdherence(expected, given, skipped);
+}
+
+/** Adesão de vários remédios juntos em [from, to) (mesma regra de medicationAdherence). */
+export function adherence(
+  meds: readonly MedicationForAdherence[],
+  doses: readonly DoseLike[],
+  from: Date,
+  to: Date,
+  now: Date = new Date()
+): Adherence {
+  return combineAdherence(meds.map((m) => medicationAdherence(m, doses, from, to, now)));
+}
+
+/** "3 de 4 doses dadas" / "1 de 1 dose dada" / "Nenhuma dose prevista". */
+export function adherenceText(a: Adherence): string {
+  if (a.expected === 0) return "Nenhuma dose prevista";
+  return `${a.given} de ${a.expected} ${a.expected === 1 ? "dose dada" : "doses dadas"}`;
+}
+
+/** "1 não dada" / "2 não dadas" (vazio quando não há). */
+export function skippedText(n: number): string {
+  if (n <= 0) return "";
+  return `${n} ${n === 1 ? "não dada" : "não dadas"}`;
 }
 
 /** Tom visual da adesão (sem julgamento: só destaca quando está baixa). */
@@ -235,25 +300,29 @@ export type HistoryDay = {
 /**
  * Histórico de um remédio, do dia mais recente para o mais antigo, entre
  * `fromKey` e `toKey`. Horários que ainda não chegaram (depois de `now`)
- * só aparecem se já foram marcados. Dias sem nenhum horário são omitidos.
+ * só aparecem se já foram marcados. Com `createdAt`, dias antes do cadastro
+ * no app também só mostram o que foi marcado (como na adesão: ninguém tinha
+ * como marcar antes). Dias sem nenhum horário são omitidos.
  */
 export function doseHistory(
-  med: MedicationLike,
+  med: MedicationLike & { createdAt?: Date },
   doses: readonly DoseLike[],
   fromKey: string,
   toKey: string,
   now: Date
 ): HistoryDay[] {
   const byKey = doseMap(doses);
+  const createdKey = med.createdAt ? toLocalDateInput(med.createdAt) : null;
   const out: HistoryDay[] = [];
   for (const day of dayKeysBetween(fromKey, toKey).reverse()) {
+    const beforeCreated = createdKey !== null && day < createdKey;
     const slots = slotsForDay([med], day)
       .map((s) => {
         const st = byKey.get(s.key);
         const status: DoseStatus | null = st === "DADA" || st === "PULADA" ? st : null;
         return { time: s.time, scheduledAt: s.scheduledAt, status };
       })
-      .filter((s) => s.status !== null || s.scheduledAt.getTime() <= now.getTime());
+      .filter((s) => s.status !== null || (!beforeCreated && s.scheduledAt.getTime() <= now.getTime()));
     if (slots.length) out.push({ dayKey: day, slots });
   }
   return out;
@@ -276,15 +345,100 @@ export function endDateOnStop(currentEnd: Date | null, todayKeyStr: string): Dat
 }
 
 /**
- * Datas ao reativar: limpa o fim. Se o remédio tinha parado antes de hoje,
- * recomeça a contar hoje (os dias parados não contam como dose esquecida).
+ * Fim ao editar um remédio JÁ encerrado: o campo "Termina em" vazio mantém
+ * o fim gravado (não estende o tratamento até hoje) e o fim nunca fica
+ * depois de hoje. Encerrado sem fim nenhum continua sem fim.
  */
-export function datesOnResume(
-  med: { startDate: Date | null; endDate: Date | null },
+export function endDateOnEditStopped(
+  formEnd: Date | null,
+  currentEnd: Date | null,
   todayKeyStr: string
-): { startDate: Date | null; endDate: null } {
-  if (med.endDate && toLocalDateInput(med.endDate) < todayKeyStr) {
-    return { startDate: parseLocalDate(todayKeyStr), endDate: null };
-  }
-  return { startDate: med.startDate, endDate: null };
+): Date | null {
+  const end = formEnd ?? currentEnd;
+  return end ? endDateOnStop(end, todayKeyStr) : null;
+}
+
+/** Dia local seguinte ("2026-10-07" → "2026-10-08"). */
+export function nextDayKey(dayKey: string): string {
+  return toLocalDateInput(addDays(parseLocalDate(dayKey), 1));
+}
+
+/** Dia local anterior ("2026-10-07" → "2026-10-06"). */
+export function previousDayKey(dayKey: string): string {
+  return toLocalDateInput(addDays(parseLocalDate(dayKey), -1));
+}
+
+/** Os dois conjuntos de horários são iguais (ignorando ordem, repetição e formato)? */
+export function sameTimes(a: readonly string[], b: readonly string[]): boolean {
+  const x = sortTimes(a);
+  const y = sortTimes(b);
+  return x.length === y.length && x.every((t, i) => t === y[i]);
+}
+
+/**
+ * Troca de horários de um remédio EM USO: a partir de que dia os horários
+ * novos valem num registro novo (o atual fica encerrado na véspera, com os
+ * horários antigos, e o histórico/adesão/relatório dos dias passados não
+ * muda). Devolve null quando basta editar o mesmo registro:
+ * - os horários não mudaram;
+ * - o remédio não está em uso (corrigir um encerrado é só correção);
+ * - não há nenhuma marcação antes do dia da troca (nada a preservar);
+ * - o fim informado é antes do dia da troca.
+ * O dia da troca é hoje. Se hoje já tem dose marcada num horário que deixa
+ * de existir, os horários novos valem a partir de amanhã (a marcação de
+ * hoje continua aparecendo e ninguém é chamado a dar a dose de novo).
+ */
+export function scheduleChangeDay(opts: {
+  med: Pick<MedicationLike, "times" | "active" | "endDate">;
+  newTimes: readonly string[];
+  newEndDate: Date | null;
+  todayKey: string;
+  /** Há alguma dose marcada antes de hoje neste registro? */
+  markedBeforeToday: boolean;
+  /** Horários ("HH:MM") de hoje que já têm marcação neste registro. */
+  markedTimesToday: readonly string[];
+}): string | null {
+  const { med, newTimes, newEndDate, todayKey: today } = opts;
+  if (sameTimes(med.times, newTimes)) return null;
+  if (!isOngoing(med, today)) return null;
+  const next = new Set(sortTimes(newTimes));
+  const keepToday = opts.markedTimesToday.some((t) => {
+    const n = normalizeTime(t);
+    return n !== null && !next.has(n);
+  });
+  const day = keepToday ? nextDayKey(today) : today;
+  // keepToday já quer dizer que hoje tem marcação a preservar
+  if (!opts.markedBeforeToday && !keepToday) return null;
+  if (newEndDate && toLocalDateInput(newEndDate) < day) return null;
+  return day;
+}
+
+export type ResumePlan =
+  /** Reativa o mesmo registro: active = true, sem fim, com este início. */
+  | { mode: "same"; startDate: Date | null }
+  /** O registro encerrado fica como está e um registro novo começa neste dia. */
+  | { mode: "new"; startDate: Date };
+
+/**
+ * Reativar sem apagar o passado. O início real (`startDate`) nunca é
+ * sobrescrito num registro que já valeu:
+ * - parou hoje ou ainda nem terminou → reativa o mesmo registro;
+ * - parou antes de hoje (ou encerrado sem fim) → o registro antigo fica
+ *   encerrado como está e um registro novo começa hoje (ou no início
+ *   original, se ele ainda vai chegar). Os dias parados não viram dose
+ *   esquecida e o histórico antigo continua no relatório.
+ * - parou antes mesmo de começar (nunca valeu) → reaproveita o registro,
+ *   começando hoje ou no início original, se ele ainda vai chegar.
+ */
+export function resumePlan(
+  med: { active: boolean; startDate: Date | null; endDate: Date | null },
+  todayKeyStr: string
+): ResumePlan {
+  const endKey = med.endDate ? toLocalDateInput(med.endDate) : null;
+  const startKey = med.startDate ? toLocalDateInput(med.startDate) : null;
+  if (endKey !== null && endKey >= todayKeyStr) return { mode: "same", startDate: med.startDate };
+  if (med.active && endKey === null) return { mode: "same", startDate: med.startDate };
+  const start = startKey !== null && startKey > todayKeyStr ? parseLocalDate(startKey) : parseLocalDate(todayKeyStr);
+  if (endKey !== null && startKey !== null && startKey > endKey) return { mode: "same", startDate: start };
+  return { mode: "new", startDate: start };
 }

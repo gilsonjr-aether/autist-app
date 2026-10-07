@@ -30,7 +30,7 @@ vi.mock("next/headers", () => ({ cookies: vi.fn(), headers: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 import { InviteForm } from "@/components/familia/invite-form";
-import { MemberRow } from "@/components/familia/member-row";
+import { MemberRow, removeMemberMessage } from "@/components/familia/member-row";
 import { ActivityList } from "@/components/familia/activity-list";
 import InvitePage from "@/app/convite/[token]/page";
 
@@ -69,6 +69,16 @@ describe("pessoas", () => {
     const n = names(html);
     expect(n).toEqual(expect.arrayContaining(["memberId", "role", "relation"]));
     expect(html).toContain("Remover da família");
+    expect(html).toContain(">Salvar</button>");
+  });
+
+  it("remover avisa o que deixa de funcionar junto (calendário só quando há link e a pessoa edita)", () => {
+    const comLink = removeMemberMessage(member, true);
+    expect(comLink).toContain("Remover Pedro Lima da família?");
+    expect(comLink).toContain("Os convites e os links de relatório que ela criou serão cancelados.");
+    expect(comLink).toContain("O link da agenda no celular será trocado");
+    expect(removeMemberMessage(member, false)).not.toContain("link da agenda");
+    expect(removeMemberMessage({ ...member, role: "VIEWER" }, true)).not.toContain("link da agenda");
   });
 
   it("último responsável: papel travado e sem remover a si mesma", () => {
@@ -98,6 +108,25 @@ describe("atividade", () => {
     expect(html).toContain("Hoje, 10:00</time> · Registro de crise");
     expect(html).toContain("mudou o papel de Pedro");
     expect(html).toContain("01/09/2026 10:00");
+  });
+
+  it("rodapé com a contagem certa (singular e plural)", () => {
+    const now = new Date("2026-10-07T15:00:00Z");
+    const item = (id: string) => ({
+      id,
+      actorName: "Ana",
+      action: "CREATE",
+      entity: "LogEntry",
+      targetName: null,
+      targetIsYou: false,
+      summary: null,
+      createdAt: new Date("2026-10-07T13:00:00Z"),
+    });
+    const one = renderToStaticMarkup(h(ActivityList, { now, items: [item("a1")] }));
+    expect(one).toContain("A última ação de quem participa da família.");
+    expect(one).not.toContain("últimas 1");
+    const three = renderToStaticMarkup(h(ActivityList, { now, items: [item("a1"), item("a2"), item("a3")] }));
+    expect(three).toContain("As últimas 3 ações de quem participa da família.");
   });
 
   it("vazio explica para que serve", () => {

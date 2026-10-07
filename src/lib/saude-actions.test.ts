@@ -10,6 +10,8 @@ import { decrypt } from "./crypto";
 
 const m = vi.hoisted(() => {
   class AccessError extends Error {}
+  // $transaction(fn) roda fn com o próprio prisma simulado
+  const prismaRef: { current: unknown } = { current: null };
   const ctx = {
     user: { id: "u1" },
     family: { id: "fam1", name: "Família", calendarToken: "x" },
@@ -27,8 +29,15 @@ const m = vi.hoisted(() => {
       return { ctx, child: { id: "child1", familyId: "fam1" } };
     }),
     prisma: {
+      $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn(prismaRef.current)),
       medication: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), delete: vi.fn() },
-      medicationDose: { upsert: vi.fn(), deleteMany: vi.fn() },
+      medicationDose: {
+        upsert: vi.fn(),
+        deleteMany: vi.fn(),
+        findFirst: vi.fn(async (_args?: unknown) => null as unknown),
+        findMany: vi.fn(async (_args?: unknown) => [] as unknown[]),
+        updateMany: vi.fn(),
+      },
       childDocument: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), delete: vi.fn() },
       contact: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), delete: vi.fn() },
       child: { findFirst: vi.fn() },
@@ -41,8 +50,10 @@ const m = vi.hoisted(() => {
       e.digest = `NEXT_REDIRECT;replace;${url};307;`;
       throw e;
     }),
+    prismaRef,
   };
 });
+m.prismaRef.current = m.prisma;
 
 vi.mock("@/lib/access", () => ({
   AccessError: m.AccessError,
@@ -110,6 +121,8 @@ function expectAuditClean(...secrets: string[]) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.prisma.medicationDose.findFirst.mockResolvedValue(null);
+  m.prisma.medicationDose.findMany.mockResolvedValue([]);
 });
 
 describe("medicações", () => {
@@ -167,6 +180,105 @@ describe("medicações", () => {
     await redirectOf(saveMedication(undefined, form({ childId: "child1", id: "med1", name: "A", dosage: "1", endDate: future })));
     const data = m.prisma.medication.update.mock.calls[0][0].data;
     expect(toLocalDateInput(data.endDate)).toBe(todayKey());
+  });
+
+  it("editar um remédio encerrado com fim vazio mantém o fim gravado (não estende até hoje)", async () => {
+    const end = parseLocalDate("2026-03-31");
+    m.prisma.medication.findFirst.mockResolvedValue({ ...med, active: false, endDate: end });
+    await redirectOf(saveMedication(undefined, form({ childId: "child1", id: "med1", name: "A", dosage: "1", notes: "nova obs" })));
+    const data = m.prisma.medication.update.mock.calls[0][0].data;
+    expect(data.endDate.toISOString()).toBe(end.toISOString());
+  });
+
+  describe("trocar horários de um remédio em uso", () => {
+    const today = todayKey();
+    const yesterday = toLocalDateInput(addDays(parseLocalDate(today), -1));
+    const tomorrow = toLocalDateInput(addDays(parseLocalDate(today), 1));
+    const edit = (times: string[], extra: Record<string, string> = {}) =>
+      form([
+        ["childId", "child1"],
+        ["id", "med1"],
+        ["name", "Remédio X"],
+        ["dosage", "10 mg"],
+        ["startDate", "2026-01-01"],
+        ...times.map((t) => ["times[]", t] as [string, string]),
+        ...Object.entries(extra),
+      ]);
+
+    it("com doses já marcadas: encerra o registro antigo ontem e cria um novo a partir de hoje", async () => {
+      m.prisma.medication.findFirst.mockResolvedValue({ ...med, times: ["08:00"], startDate: parseLocalDate("2026-01-01") });
+      m.prisma.medicationDose.findFirst.mockResolvedValue({ id: "dose-antiga" });
+      m.prisma.medication.create.mockResolvedValue({ id: "med2" });
+      const url = await redirectOf(saveMedication(undefined, edit(["09:00"])));
+      expect(url).toBe("/saude/medicacoes/med2?salvo=1&horarios=1");
+      expect(m.prisma.medicationDose.findFirst.mock.calls[0][0]).toMatchObject({
+        where: { medicationId: "med1", scheduledAt: { lt: parseLocalDate(today) } },
+      });
+      // antigo: só encerra, mantendo horários, dose e início
+      expect(m.prisma.medication.update).toHaveBeenCalledWith({
+        where: { id: "med1" },
+        data: { active: false, endDate: parseLocalDate(yesterday) },
+      });
+      const created = m.prisma.medication.create.mock.calls[0][0].data;
+      expect(created).toMatchObject({ childId: "child1", times: ["09:00"], dosage: "10 mg", active: true });
+      expect(created.startDate.toISOString()).toBe(parseLocalDate(today).toISOString());
+      expect(m.prisma.medicationDose.updateMany).toHaveBeenCalledWith({
+        where: { medicationId: "med1", scheduledAt: { gte: parseLocalDate(today) } },
+        data: { medicationId: "med2" },
+      });
+      expectAuditClean("Remédio X");
+    });
+
+    it("hoje já marcado num horário que sai: os novos valem a partir de amanhã", async () => {
+      m.prisma.medication.findFirst.mockResolvedValue({ ...med, times: ["08:00"] });
+      m.prisma.medicationDose.findMany.mockResolvedValue([{ scheduledAt: parseLocalDateTime(today, "08:00") }]);
+      m.prisma.medication.create.mockResolvedValue({ id: "med2" });
+      await redirectOf(saveMedication(undefined, edit(["09:00"])));
+      expect(m.prisma.medication.update.mock.calls[0][0].data.endDate.toISOString()).toBe(parseLocalDate(today).toISOString());
+      expect(m.prisma.medication.create.mock.calls[0][0].data.startDate.toISOString()).toBe(parseLocalDate(tomorrow).toISOString());
+    });
+
+    it("sem nenhuma dose marcada: edita o mesmo registro", async () => {
+      m.prisma.medication.findFirst.mockResolvedValue({ ...med, times: ["08:00"] });
+      const url = await redirectOf(saveMedication(undefined, edit(["09:00"])));
+      expect(url).toBe("/saude/medicacoes/med1?salvo=1");
+      expect(m.prisma.medication.create).not.toHaveBeenCalled();
+      expect(m.prisma.medication.update.mock.calls[0][0].data.times).toEqual(["09:00"]);
+    });
+
+    it("mesmos horários não consultam doses nem criam registro", async () => {
+      m.prisma.medication.findFirst.mockResolvedValue({ ...med, times: ["08:00", "20:00"] });
+      await redirectOf(saveMedication(undefined, edit(["20:00", "8:00"])));
+      expect(m.prisma.medicationDose.findFirst).not.toHaveBeenCalled();
+      expect(m.prisma.medication.create).not.toHaveBeenCalled();
+      expect(m.prisma.medication.update).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("reativar", () => {
+    const today = todayKey();
+
+    it("parou antes de hoje: cria um registro novo e não mexe no início do antigo", async () => {
+      const start = parseLocalDate("2026-01-01");
+      const end = parseLocalDate("2026-03-31");
+      m.prisma.medication.findFirst.mockResolvedValue({ ...med, active: false, startDate: start, endDate: end, notes: "v1:cifrado", prescriber: "Dra. Bia" });
+      m.prisma.medication.create.mockResolvedValue({ id: "med2" });
+      const url = await redirectOf(setMedicationActive(undefined, form({ childId: "child1", id: "med1", active: "1" })));
+      expect(url).toBe("/saude/medicacoes/med2?reativada=1");
+      expect(m.prisma.medication.update).not.toHaveBeenCalled();
+      const data = m.prisma.medication.create.mock.calls[0][0].data;
+      expect(data).toMatchObject({ childId: "child1", name: "Remédio X", times: ["08:00", "20:00"], notes: "v1:cifrado", active: true, endDate: null });
+      expect(data.startDate.toISOString()).toBe(parseLocalDate(today).toISOString());
+    });
+
+    it("parou hoje: reativa o mesmo registro mantendo o início", async () => {
+      const start = parseLocalDate("2026-01-01");
+      m.prisma.medication.findFirst.mockResolvedValue({ ...med, active: false, startDate: start, endDate: parseLocalDate(today) });
+      const url = await redirectOf(setMedicationActive(undefined, form({ childId: "child1", id: "med1", active: "1" })));
+      expect(url).toBe("/saude/medicacoes/med1?reativada=1");
+      expect(m.prisma.medication.create).not.toHaveBeenCalled();
+      expect(m.prisma.medication.update).toHaveBeenCalledWith({ where: { id: "med1" }, data: { active: true, endDate: null, startDate: start } });
+    });
   });
 
   it("excluir filtra pela criança", async () => {
@@ -279,6 +391,14 @@ describe("equipe", () => {
     expect(data).toMatchObject({ familyId: "fam1", childId: null, isEmergency: true, phone: "(11) 98765-4321" });
     expect(decrypt(data.notes)).toBe("atende terça");
     expectAuditClean("Ana", "terça");
+  });
+
+  it("volta para o cartão quando veio de lá; destino fora da lista é ignorado", async () => {
+    m.prisma.contact.create.mockResolvedValue({ id: "c1" });
+    const back = await redirectOf(saveContact(undefined, form({ name: "Vó Lia", kind: "REDE_APOIO", childId: "familia", voltar: "/crianca/cartao" })));
+    expect(back).toBe("/crianca/cartao");
+    const evil = await redirectOf(saveContact(undefined, form({ name: "Vó Lia", kind: "REDE_APOIO", childId: "familia", voltar: "https://mal.example" })));
+    expect(evil).toBe("/saude/equipe?salvo=1");
   });
 
   it("excluir busca pela família", async () => {

@@ -117,7 +117,13 @@ export default async function ReportsPage() {
             href="/relatorios/compartilhar"
             icon={<RowIcon name="link" color="#3b82a0" />}
             title="Link de leitura para terapeuta ou médico"
-            subtitle={activeLinks ? "Veja quem tem acesso ou cancele" : "Crie um link seguro que expira"}
+            subtitle={
+              ctx.canEdit
+                ? activeLinks
+                  ? "Veja quem tem acesso ou cancele"
+                  : "Crie um link seguro que expira"
+                : "Veja os links que já existem"
+            }
             value={activeLinks ? `${activeLinks} ${activeLinks === 1 ? "ativo" : "ativos"}` : undefined}
           />
         </List>

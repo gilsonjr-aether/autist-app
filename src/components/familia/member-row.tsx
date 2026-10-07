@@ -1,11 +1,12 @@
 import { ActionForm } from "@/components/action-form";
-import { ConfirmSubmit, SubmitButton } from "@/components/submit-button";
+import { ConfirmSubmit } from "@/components/submit-button";
 import { Chip } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { RELATIONS, ROLES, labelOf } from "@/lib/constants";
 import { formatDate } from "@/lib/dates";
-import { initialOf } from "@/lib/familia-rules";
+import { accessLoss, initialOf } from "@/lib/familia-rules";
 import { changeMemberRole, removeMember } from "@/actions/familia";
+import { RoleSaveButton } from "./role-save-button";
 
 export type MemberView = {
   id: string;
@@ -20,17 +21,21 @@ export type MemberView = {
  * Uma pessoa da família. Quem é responsável principal (OWNER) abre
  * "Gerenciar" para mudar o papel/relação ou remover a pessoa.
  * `isLastOwner`: é o único responsável principal, então o papel fica travado.
+ * `calendarLink`: a família tem link do calendário ativo (tirar o acesso de
+ * quem edita troca esse link, e as confirmações avisam).
  */
 export function MemberRow({
   member,
   isMe,
   manage,
   isLastOwner,
+  calendarLink = false,
 }: {
   member: MemberView;
   isMe: boolean;
   manage: boolean;
   isLastOwner: boolean;
+  calendarLink?: boolean;
 }) {
   const relation = member.relation ? labelOf(RELATIONS, member.relation, "") : "";
   const roleText = labelOf(ROLES, member.role, "Só visualiza");
@@ -104,7 +109,15 @@ export function MemberRow({
               ))}
             </select>
           </div>
-          <SubmitButton className="btn btn-secondary w-full">Salvar</SubmitButton>
+          <RoleSaveButton
+            selectId={`role-${member.id}`}
+            currentRole={member.role}
+            name={member.name}
+            isMe={isMe}
+            calendarLink={calendarLink}
+          >
+            Salvar
+          </RoleSaveButton>
         </ActionForm>
 
         {!isMe && (
@@ -112,7 +125,7 @@ export function MemberRow({
             <input type="hidden" name="memberId" value={member.id} />
             <ConfirmSubmit
               className="btn btn-danger w-full"
-              message={`Remover ${member.name} da família? A pessoa deixa de ver e registrar qualquer coisa. Para voltar, só com um novo convite.`}
+              message={removeMemberMessage(member, calendarLink)}
             >
               <Icon name="trash" size={18} /> Remover da família
             </ConfirmSubmit>
@@ -121,4 +134,16 @@ export function MemberRow({
       </div>
     </details>
   );
+}
+
+/** Confirmação de "Remover da família", com o que deixa de funcionar junto. */
+export function removeMemberMessage(member: Pick<MemberView, "name" | "role">, calendarLink: boolean): string {
+  const parts = [
+    `Remover ${member.name} da família? A pessoa deixa de ver e registrar qualquer coisa. Para voltar, só com um novo convite.`,
+    "Os convites e os links de relatório que ela criou serão cancelados.",
+  ];
+  if (calendarLink && accessLoss(member.role, null).calendar) {
+    parts.push("O link da agenda no celular será trocado: quem assina a agenda vai precisar assinar de novo.");
+  }
+  return parts.join(" ");
 }

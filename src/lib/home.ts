@@ -5,13 +5,14 @@ import { expandOccurrences, type Occurrence } from "./agenda";
 import { pendingAttendance, tracksAttendance } from "./agenda-view";
 import { computePatterns, lastDaysRange } from "./patterns";
 import { doseKey, isOngoing, slotState, slotsForDay, type SlotState } from "./medications";
-import { EXPIRY_WARNING_DAYS, docStatus, needsAttention, sortByUrgency } from "./documents";
+import { docStatus, sortByUrgency } from "./documents";
 import { DAY_MS, addDays, parseLocalDate, todayKey } from "./dates";
 import { childCallName } from "./diary";
 import {
   INSIGHTS_ON_HOME,
   PENDING_LOOKBACK_DAYS,
   currentPeriod,
+  docsNeedingAttention,
   firstSteps,
   routinesForNow,
   type FirstSteps,
@@ -197,10 +198,12 @@ export async function loadHomeData(
       orderBy: { occurredAt: "asc" },
       take: LOGS_CAP,
     }),
+    // Todos os documentos (poucos por criança): um vencido some se outro do mesmo tipo, mais novo, ainda vale.
     prisma.childDocument.findMany({
-      where: { ...childOfFamily, expiresAt: { not: null, lt: addDays(todayStart, EXPIRY_WARNING_DAYS + 1) } },
-      select: { title: true, expiresAt: true },
-      take: 200,
+      where: childOfFamily,
+      select: { kind: true, title: true, expiresAt: true, issuedAt: true, createdAt: true },
+      orderBy: { createdAt: "desc" },
+      take: 500,
     }),
     prisma.question.count({ where: { ...childOfFamily, answeredAt: null } }),
     // Cuidar de mim é pessoal: sempre do próprio usuário.
@@ -263,10 +266,7 @@ export async function loadHomeData(
   const previousCrises = logs.filter((l) => l.type === "CRISE" && l.occurredAt >= prevFrom && l.occurredAt < week.from).length;
 
   // ── Alertas ──
-  const attention = sortByUrgency(
-    docs.filter((d) => needsAttention(d.expiresAt, now)),
-    now
-  );
+  const attention = sortByUrgency(docsNeedingAttention(docs, now), now);
   let docsAlert: HomeData["alerts"]["docs"] = null;
   if (attention.length > 0) {
     const statuses = attention.map((d) => docStatus(d.expiresAt, now));

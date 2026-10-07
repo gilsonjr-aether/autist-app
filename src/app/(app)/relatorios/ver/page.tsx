@@ -26,12 +26,13 @@ export default async function ViewReportPage({
   const data = await loadReportData(child.id, range.from, range.to);
 
   const aiOn = isAiConfigured();
-  const aiUsed =
-    aiOn && ctx.user.aiConsent
-      ? await prisma.auditLog.count({
-          where: { userId: ctx.user.id, action: "AI_SUMMARY", createdAt: { gte: new Date(Date.now() - AI_WINDOW_MS) } },
-        })
-      : 0;
+  // Só a responsável principal (OWNER) gera o resumo, com o consentimento dela.
+  const aiReady = aiOn && ctx.isOwner && ctx.user.aiConsent;
+  const aiUsed = aiReady
+    ? await prisma.auditLog.count({
+        where: { userId: ctx.user.id, action: "AI_SUMMARY", createdAt: { gte: new Date(Date.now() - AI_WINDOW_MS) } },
+      })
+    : 0;
 
   return (
     <div className="space-y-7">
@@ -57,7 +58,7 @@ export default async function ViewReportPage({
       </div>
 
       {aiOn &&
-        (ctx.user.aiConsent ? (
+        (aiReady ? (
           <AiSummary
             childId={child.id}
             de={range.de}
@@ -75,12 +76,18 @@ export default async function ViewReportPage({
                 </p>
                 <p className="text-[0.85rem] text-muted">
                   Para isso, os números e os registros de crise do período são enviados, sem o nome da criança e sem nomes de
-                  pessoas, à Anthropic, empresa que faz o assistente Claude. O texto não fica salvo. Essa opção vem desligada e
-                  só funciona se você ativar.
+                  pessoas, à Anthropic, empresa que faz o assistente Claude. O texto não fica salvo.
+                  {ctx.isOwner
+                    ? " Essa opção vem desligada e só funciona se você ativar."
+                    : " Como são dados de saúde da criança, só a responsável principal da família pode ativar e gerar o resumo."}
                 </p>
-                <Link href="/seguranca" className="btn btn-tinted w-full">
-                  <Icon name="shield" size={18} /> Ativar em Segurança e privacidade
-                </Link>
+                {ctx.isOwner ? (
+                  <Link href="/seguranca/privacidade" className="btn btn-tinted w-full">
+                    <Icon name="shield" size={18} /> Ativar em Segurança e privacidade
+                  </Link>
+                ) : (
+                  <p className="text-[0.85rem]">Se for útil para a consulta, peça a ela para gerar o resumo.</p>
+                )}
               </div>
             </Card>
           </div>

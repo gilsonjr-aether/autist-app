@@ -21,6 +21,15 @@ import {
   todayKey,
 } from "./dates";
 import type { Patterns, Ranked } from "./patterns";
+import {
+  DOSE_GRACE_MIN,
+  combineAdherence,
+  isScheduledOn,
+  medicationAdherence,
+  type Adherence,
+  type DoseLike,
+  type MedicationForAdherence,
+} from "./medications";
 
 // ───────────────────────── Tipos do relatório ─────────────────────────
 
@@ -251,43 +260,13 @@ export function dayKeysInRange(from: Date, to: Date, max = 400): string[] {
 }
 
 // ───────────────────────── Adesão a medicações ─────────────────────────
+// A regra da adesão é UMA só no app inteiro: src/lib/medications.ts
+// (medicationAdherence/combineAdherence), usada aqui e nas telas de Saúde.
 
-export type AdherenceResult = {
-  /** Doses previstas pelos horários cadastrados. */
-  expected: number;
-  /** Marcadas como dadas. */
-  given: number;
-  /** Marcadas como "não foi dada". */
-  skipped: number;
-  /** Previstas sem nenhuma marcação (não quer dizer que não foram dadas). */
-  unmarked: number;
-  /** Dadas ÷ previstas, em % (null sem doses previstas). */
-  pct: number | null;
-};
-
-export type MedicationForAdherence = {
-  id: string;
-  times: readonly string[];
-  active: boolean;
-  startDate: Date | null;
-  endDate: Date | null;
-  createdAt: Date;
-};
-
-export type DoseForAdherence = { medicationId: string; scheduledAt: Date; status: string };
-
-/** Minutos depois do horário em que uma dose sem marcação passa a contar. */
-export const DOSE_GRACE_MIN = 30;
-
-function finishAdherence(expected: number, given: number, skipped: number): AdherenceResult {
-  return {
-    expected,
-    given,
-    skipped,
-    unmarked: Math.max(0, expected - given - skipped),
-    pct: expected ? Math.round((given / expected) * 100) : null,
-  };
-}
+export type AdherenceResult = Adherence;
+export type { MedicationForAdherence };
+export type DoseForAdherence = DoseLike;
+export { DOSE_GRACE_MIN, combineAdherence, medicationAdherence };
 
 /** "8:00", "08:00" → "08:00"; inválidos e repetidos saem; em ordem. */
 export function cleanTimes(times: readonly string[]): string[] {
@@ -311,10 +290,7 @@ export function medicationInEffect(
   med: Pick<MedicationForAdherence, "active" | "startDate" | "endDate">,
   dayKey: string
 ): boolean {
-  if (!med.active && !med.endDate) return false;
-  if (med.startDate && dayKey < toLocalDateInput(med.startDate)) return false;
-  if (med.endDate && dayKey > toLocalDateInput(med.endDate)) return false;
-  return true;
+  return isScheduledOn(med, dayKey);
 }
 
 /** Valeu em pelo menos um dia de [from, to)? */
@@ -324,59 +300,6 @@ export function medicationInEffectDuring(
   to: Date
 ): boolean {
   return dayKeysInRange(from, to).some((day) => medicationInEffect(med, day));
-}
-
-/**
- * Adesão de um remédio em [from, to): doses dadas ÷ doses previstas.
- * Previstas = cada horário de `times` em cada dia em que o remédio valia.
- * - Horário que ainda não chegou (com folga de DOSE_GRACE_MIN) só conta se já foi marcado.
- * - Dias antes de o remédio ser cadastrado no app só contam se tiverem marcação
- *   (ninguém tinha como marcar antes).
- * - Marcações de horários que não existem mais (horário mudou) são ignoradas.
- */
-export function medicationAdherence(
-  med: MedicationForAdherence,
-  doses: readonly DoseForAdherence[],
-  from: Date,
-  to: Date,
-  now: Date = new Date()
-): AdherenceResult {
-  const times = cleanTimes(med.times);
-  if (times.length === 0) return finishAdherence(0, 0, 0);
-  const marks = new Map<number, string>();
-  for (const d of doses) if (d.medicationId === med.id) marks.set(d.scheduledAt.getTime(), d.status);
-  const createdKey = toLocalDateInput(med.createdAt);
-  const cutoff = now.getTime() - DOSE_GRACE_MIN * 60_000;
-  let expected = 0;
-  let given = 0;
-  let skipped = 0;
-  for (const day of dayKeysInRange(from, to)) {
-    if (!medicationInEffect(med, day)) continue;
-    for (const time of times) {
-      const at = parseLocalDateTime(day, time).getTime();
-      if (at < from.getTime() || at >= to.getTime()) continue;
-      const status = marks.get(at);
-      const marked = status === "DADA" || status === "PULADA";
-      if (!marked && (at > cutoff || day < createdKey)) continue;
-      expected++;
-      if (status === "DADA") given++;
-      else if (status === "PULADA") skipped++;
-    }
-  }
-  return finishAdherence(expected, given, skipped);
-}
-
-/** Soma a adesão de vários remédios. */
-export function combineAdherence(list: readonly AdherenceResult[]): AdherenceResult {
-  let expected = 0;
-  let given = 0;
-  let skipped = 0;
-  for (const a of list) {
-    expected += a.expected;
-    given += a.given;
-    skipped += a.skipped;
-  }
-  return finishAdherence(expected, given, skipped);
 }
 
 // ───────────────────────── Terapias e consultas ─────────────────────────
@@ -620,6 +543,10 @@ export const AI_MAX_CRISES = 30;
 export const AI_ABC_MAX_CHARS = 300;
 export const AI_DAILY_LIMIT = 10;
 export const AI_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/** Para quem não é a responsável principal (OWNER) da família. */
+export const AI_OWNER_ONLY_MESSAGE =
+  "O resumo com IA envia dados de saúde da criança, então só a responsável principal da família pode ativar e gerar. Se for útil, peça a ela.";
 
 export type AiPayloadInput = {
   ageYears: number | null;

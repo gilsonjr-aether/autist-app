@@ -4,6 +4,7 @@ import {
   capitalize,
   childCallName,
   countByType,
+  defaultMilestoneTitle,
   defaultSleepTimes,
   endOfLocalToday,
   formatDecimal,
@@ -247,8 +248,8 @@ describe("agrupamentos", () => {
     const t = at("2026-09-10", "09:15");
     const items = mergeConquests(
       [
-        { id: "m1", achievedAt: t, title: "Primeira palavra", area: "COMUNICACAO", note: null },
-        { id: "m2", achievedAt: manualMilestoneDate("2026-08-01"), title: "Andou de bicicleta", area: "MOTOR", note: null },
+        { id: "m1", achievedAt: t, title: "Primeira palavra", area: "COMUNICACAO", note: null, logId: "l1" },
+        { id: "m2", achievedAt: manualMilestoneDate("2026-08-01"), title: "Andou de bicicleta", area: "MOTOR", note: null, logId: null },
       ],
       [
         { id: "l1", occurredAt: t, note: "Falou mamãe", authorId: "u1" },
@@ -257,8 +258,30 @@ describe("agrupamentos", () => {
     );
     expect(items.map((i) => `${i.kind}:${i.id}`)).toEqual(["log:l2", "milestone:m1", "milestone:m2"]);
     expect(items[1]).toMatchObject({ kind: "milestone", logId: "l1" });
+    expect(items[2]).toMatchObject({ kind: "milestone", logId: null });
     const months = groupByMonth(items);
     expect(months.map((m) => m.label)).toEqual(["outubro de 2026", "setembro de 2026", "agosto de 2026"]);
+  });
+
+  it("liga marco e registro pelo id, não pelo horário (dois registros no mesmo minuto)", () => {
+    const t = at("2026-09-10", "14:30");
+    const items = mergeConquests(
+      [{ id: "mB", achievedAt: t, title: "Primeira palavra", area: "COMUNICACAO", note: null, logId: "lB" }],
+      [
+        { id: "lA", occurredAt: t, note: "Comeu sozinho", authorId: "u1" },
+        { id: "lB", occurredAt: t, note: "Falou água", authorId: "u1" },
+      ]
+    );
+    // o registro A continua aparecendo sozinho; o B aparece só como marco
+    expect(items.map((i) => `${i.kind}:${i.id}`).sort()).toEqual(["log:lA", "milestone:mB"]);
+    expect(items.find((i) => i.kind === "milestone")).toMatchObject({ logId: "lB" });
+  });
+
+  it("marco sem nome usa a área, nunca o texto da conquista", () => {
+    expect(defaultMilestoneTitle("COMUNICACAO")).toBe("Conquista: Comunicação");
+    expect(defaultMilestoneTitle("SONO")).toBe("Conquista: Sono");
+    expect(defaultMilestoneTitle("OUTRO")).toBe("Conquista");
+    expect(defaultMilestoneTitle("INVALIDA")).toBe("Conquista");
   });
 
   it("marco manual nunca coincide com horário HH:MM de um registro", () => {
@@ -397,7 +420,7 @@ describe("parseLogForm", () => {
     expect(parseLogForm(form({ ...common, type: "ALIMENTACAO" }), NOW)).toEqual({ ok: false, error: "Conte como foi a refeição" });
   });
 
-  it("conquista: texto obrigatório; marco exige área e usa o texto como título padrão", () => {
+  it("conquista: texto obrigatório; marco exige área e, sem nome, usa a área como título", () => {
     expect(parseLogForm(form({ ...common, type: "CONQUISTA" }), NOW)).toEqual({ ok: false, error: "Conte qual foi a conquista" });
     expect(parseLogForm(form({ ...common, type: "CONQUISTA", note: "Dormiu sozinho", milestone: "on" }), NOW)).toMatchObject({
       ok: false,
@@ -406,7 +429,9 @@ describe("parseLogForm", () => {
       form({ ...common, type: "CONQUISTA", note: "Dormiu sozinho a noite toda", milestone: "on", milestoneArea: "SONO" }),
       NOW
     );
-    expect(r.ok && r.input.milestone).toEqual({ area: "SONO", title: "Dormiu sozinho a noite toda" });
+    // o texto da conquista é cifrado: não pode virar título (texto puro) do marco
+    expect(r.ok && r.input.milestone).toEqual({ area: "SONO", title: "Conquista: Sono" });
+    expect(r.ok && r.input.note).toBe("Dormiu sozinho a noite toda");
     const titled = parseLogForm(
       form({ ...common, type: "CONQUISTA", note: "x", milestone: "on", milestoneArea: "SONO", milestoneTitle: "Dormiu sozinho" }),
       NOW

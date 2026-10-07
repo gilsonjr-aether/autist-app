@@ -37,6 +37,12 @@ export function MedicationForm({ childId, values }: { childId: string; values: M
           <input id="med-dosage" name="dosage" className="input" required maxLength={60} autoComplete="off" defaultValue={values.dosage} />
         </Field>
         <TimesField initial={values.times} startWithEmptyRow={!editing} />
+        {editing && values.active && (
+          <p className="text-[0.8rem] text-muted">
+            Mudou o horário na receita? Os horários novos valem a partir de hoje. Os dias anteriores ficam guardados com os
+            horários de antes, para o histórico e o relatório continuarem certos.
+          </p>
+        )}
       </section>
 
       <section className="card p-4 space-y-4" aria-label="Receita">

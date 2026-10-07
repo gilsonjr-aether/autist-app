@@ -9,14 +9,20 @@ import { encrypt, encryptOpt } from "@/lib/crypto";
 import { audit } from "@/lib/audit";
 import { parseForm } from "@/lib/forms";
 import { CONTACT_KINDS, DOC_KINDS, DOSE_STATUS, labelOf } from "@/lib/constants";
-import { addDays, parseLocalDate, parseLocalDateTime, toLocalDateInput, todayKey } from "@/lib/dates";
+import { addDays, parseLocalDate, parseLocalDateTime, toLocalDateInput, toLocalTimeInput, todayKey } from "@/lib/dates";
 import {
   DOSE_BACKFILL_DAYS,
-  datesOnResume,
+  endDateOnEditStopped,
   endDateOnStop,
+  isOngoing,
   isRealSlot,
   normalizeTime,
+  previousDayKey,
+  resumePlan,
+  sameTimes,
+  scheduleChangeDay,
 } from "@/lib/medications";
+import { safeContactReturn } from "@/components/saude/contact-return";
 import {
   answerSchema,
   childItemSchema,
@@ -48,8 +54,42 @@ const optDate = (v: string | undefined) => (v ? parseLocalDate(v) : null);
 
 /* ───────────────────────── Medicações ───────────────────────── */
 
+/**
+ * Dia a partir do qual os horários novos valem num registro novo, ou null
+ * para editar o mesmo registro (ver scheduleChangeDay). Só consulta as
+ * doses quando os horários de um remédio em uso mudaram. O remédio já foi
+ * conferido com a criança.
+ */
+async function timesChangeDay(
+  existing: { id: string; times: string[]; active: boolean; endDate: Date | null },
+  newTimes: string[],
+  newEndDate: Date | null,
+  today: string
+): Promise<string | null> {
+  if (sameTimes(existing.times, newTimes) || !isOngoing(existing, today)) return null;
+  const todayStart = parseLocalDate(today);
+  const [before, todays] = await Promise.all([
+    prisma.medicationDose.findFirst({
+      where: { medicationId: existing.id, scheduledAt: { lt: todayStart } },
+      select: { id: true },
+    }),
+    prisma.medicationDose.findMany({
+      where: { medicationId: existing.id, scheduledAt: { gte: todayStart, lt: addDays(todayStart, 1) } },
+      select: { scheduledAt: true },
+    }),
+  ]);
+  return scheduleChangeDay({
+    med: existing,
+    newTimes,
+    newEndDate,
+    todayKey: today,
+    markedBeforeToday: Boolean(before),
+    markedTimesToday: todays.map((d) => toLocalTimeInput(d.scheduledAt)),
+  });
+}
+
 export async function saveMedication(_prev: ActionState, fd: FormData): Promise<ActionState> {
-  let id: string;
+  let target: string;
   try {
     const p = parseForm(medicationSchema, fd);
     if (!p.ok) return { error: p.error };
@@ -67,28 +107,63 @@ export async function saveMedication(_prev: ActionState, fd: FormData): Promise<
     if (d.id) {
       const existing = await prisma.medication.findFirst({ where: { id: d.id, childId: child.id } });
       if (!existing) return { error: "Remédio não encontrado. Ele pode ter sido excluído." };
-      // Encerrado continua encerrado: o fim não pode ficar depois de hoje.
-      if (!existing.active) data.endDate = endDateOnStop(data.endDate, todayKey());
-      await prisma.medication.update({ where: { id: existing.id }, data });
-      await audit(ctx, "UPDATE", "Medication", existing.id, "Medicação editada");
-      id = existing.id;
+      const today = todayKey();
+      // Encerrado continua encerrado: "Termina em" vazio mantém o fim gravado
+      // (não estende o tratamento) e o fim nunca fica depois de hoje.
+      if (!existing.active) data.endDate = endDateOnEditStopped(data.endDate, existing.endDate, today);
+      const changeDay = await timesChangeDay(existing, data.times, data.endDate, today);
+      if (changeDay) {
+        // Horários mudaram num remédio em uso com doses marcadas: o registro
+        // atual fica encerrado na véspera, com os horários antigos (o
+        // histórico, a adesão e o relatório dos dias passados não mudam), e
+        // os horários novos valem num registro novo a partir de changeDay.
+        const dayStart = parseLocalDate(changeDay);
+        const startDate = data.startDate && toLocalDateInput(data.startDate) > changeDay ? data.startDate : dayStart;
+        const newId = await prisma.$transaction(async (tx) => {
+          await tx.medication.update({
+            where: { id: existing.id },
+            data: { active: false, endDate: parseLocalDate(previousDayKey(changeDay)) },
+          });
+          const row = await tx.medication.create({
+            data: { ...data, startDate, active: true, childId: child.id },
+            select: { id: true },
+          });
+          // Marcações a partir do dia da troca passam para o registro novo.
+          await tx.medicationDose.updateMany({
+            where: { medicationId: existing.id, scheduledAt: { gte: dayStart } },
+            data: { medicationId: row.id },
+          });
+          return row.id;
+        });
+        await audit(ctx, "UPDATE", "Medication", existing.id, "Medicação encerrada por troca de horários");
+        await audit(ctx, "CREATE", "Medication", newId, "Medicação com horários novos");
+        target = `/saude/medicacoes/${newId}?salvo=1&horarios=1`;
+      } else {
+        await prisma.medication.update({ where: { id: existing.id }, data });
+        await audit(ctx, "UPDATE", "Medication", existing.id, "Medicação editada");
+        target = `/saude/medicacoes/${existing.id}?salvo=1`;
+      }
     } else {
       const row = await prisma.medication.create({ data: { ...data, childId: child.id }, select: { id: true } });
       await audit(ctx, "CREATE", "Medication", row.id, "Medicação cadastrada");
-      id = row.id;
+      target = `/saude/medicacoes/${row.id}?salvo=1`;
     }
     revalidateHealth();
   } catch (e) {
     return actionError(e);
   }
-  redirect(`/saude/medicacoes/${id}?salvo=1`);
+  redirect(target);
 }
 
 const activeSchema = childItemSchema.extend({
   active: z.enum(["0", "1"], { errorMap: () => ({ message: "Ação inválida." }) }),
 });
 
-/** Encerra (vale até hoje) ou reativa (recomeça hoje se tinha parado antes). */
+/**
+ * Encerra (vale até hoje) ou reativa. Reativar nunca apaga o início real:
+ * se o remédio parou antes de hoje, o registro antigo fica encerrado como
+ * está e um registro novo começa (ver resumePlan).
+ */
 export async function setMedicationActive(_prev: ActionState, fd: FormData): Promise<ActionState> {
   let target: string;
   try {
@@ -106,9 +181,33 @@ export async function setMedicationActive(_prev: ActionState, fd: FormData): Pro
       await audit(ctx, "UPDATE", "Medication", med.id, "Medicação encerrada");
       target = `/saude/medicacoes/${med.id}?encerrada=1`;
     } else {
-      await prisma.medication.update({ where: { id: med.id }, data: { active: true, ...datesOnResume(med, today) } });
-      await audit(ctx, "UPDATE", "Medication", med.id, "Medicação reativada");
-      target = `/saude/medicacoes/${med.id}?reativada=1`;
+      const plan = resumePlan(med, today);
+      if (plan.mode === "same") {
+        await prisma.medication.update({
+          where: { id: med.id },
+          data: { active: true, endDate: null, startDate: plan.startDate },
+        });
+        await audit(ctx, "UPDATE", "Medication", med.id, "Medicação reativada");
+        target = `/saude/medicacoes/${med.id}?reativada=1`;
+      } else {
+        // As observações já estão cifradas: são copiadas como estão.
+        const row = await prisma.medication.create({
+          data: {
+            childId: child.id,
+            name: med.name,
+            dosage: med.dosage,
+            times: med.times,
+            prescriber: med.prescriber,
+            notes: med.notes,
+            startDate: plan.startDate,
+            endDate: null,
+            active: true,
+          },
+          select: { id: true },
+        });
+        await audit(ctx, "CREATE", "Medication", row.id, "Medicação reativada (novo período)");
+        target = `/saude/medicacoes/${row.id}?reativada=1`;
+      }
     }
     revalidateHealth();
   } catch (e) {
@@ -245,6 +344,8 @@ export async function deleteDocument(_prev: ActionState, fd: FormData): Promise<
 /* ───────────────────────── Equipe ───────────────────────── */
 
 export async function saveContact(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  // Veio do cartão ou do Cuidar de mim? Volta para lá (só rotas da lista).
+  const back = safeContactReturn(fd.get("voltar"));
   try {
     const p = parseForm(contactSchema, fd);
     if (!p.ok) return { error: p.error };
@@ -281,7 +382,7 @@ export async function saveContact(_prev: ActionState, fd: FormData): Promise<Act
   } catch (e) {
     return actionError(e);
   }
-  redirect("/saude/equipe?salvo=1");
+  redirect(back ?? "/saude/equipe?salvo=1");
 }
 
 const contactIdSchema = z.object({ id: idStr("Contato não encontrado.") });

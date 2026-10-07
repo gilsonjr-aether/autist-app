@@ -273,6 +273,39 @@ describe("anonimização dos textos para a IA", () => {
     expect(makeNameScrubber({ name: "  " })("texto")).toBe("texto");
   });
 
+  it("não diferencia acentos: digitado com ou sem acento, o nome sai", () => {
+    const scrub = makeNameScrubber({ name: "Antônio Araújo", nickname: "Tõe" }, ["Dra. Inês Conceição", "Joao Paulo"]);
+    expect(scrub("Antonio chorou. ANTÔNIO riu e o toe dormiu")).toBe("A criança chorou. A criança riu e o a criança dormiu");
+    expect(scrub("A avó Araujo veio")).toBe("A avó [nome] veio");
+    expect(scrub("A Dra. Ines falou com o João Paulo e o joão")).toBe("A Dra. [nome] falou com o [nome] e o [nome]");
+    // acento digitado separado (letra + sinal combinado)
+    expect(scrub("Anto\u0302nio pulou")).toBe("A criança pulou");
+    // não quebra palavras parecidas
+    expect(scrub("antoniosa e inesperado")).toBe("antoniosa e inesperado");
+    expect(makeNameScrubber({ name: "João" })("Joao, joão e JOAO")).toBe("A criança, a criança e a criança");
+  });
+
+  it("apaga nome e apelido dos irmãos e das outras crianças da família", () => {
+    const scrub = makeNameScrubber(
+      { name: "Pedro Henrique Souza", nickname: "Pedrinho" },
+      ["Ana Souza"],
+      [
+        { name: "Pedro Henrique Souza", nickname: "Pedrinho" }, // a própria criança também vem na lista
+        { name: "Maria Luísa Souza", nickname: "Malu" },
+        { name: "Lucas Souza", nickname: "Lu" },
+      ]
+    );
+    expect(scrub("Pedro bateu na irmã Maria depois que ela pegou o tablet")).toBe(
+      "A criança bateu na irmã [nome] depois que ela pegou o tablet"
+    );
+    expect(scrub("Antes: o irmão Lucas pegou o tablet dele. A Malu e o Lu riram; Maria Luisa chorou")).toBe(
+      "Antes: o irmão [nome] pegou o tablet dele. A [nome] e o [nome] riram; [nome] chorou"
+    );
+    // a criança do relatório continua sendo "a criança"
+    expect(scrub("Pedrinho e Pedro Henrique")).toBe("A criança e a criança");
+    expect(scrub("A mãe, Ana, ajudou")).toBe("A mãe, [nome], ajudou");
+  });
+
   it("corta textos longos com reticências", () => {
     expect(truncateText("  um   dois\n três ", 100)).toBe("um dois três");
     const t = truncateText("x".repeat(500), 300);
@@ -402,7 +435,7 @@ describe("texto do resumo", () => {
 
 const db = vi.hoisted(() => ({
   prisma: {
-    child: { findUnique: vi.fn() },
+    child: { findUnique: vi.fn(), findMany: vi.fn() },
     logEntry: { findMany: vi.fn() },
     milestone: { findMany: vi.fn() },
     foodItem: { findMany: vi.fn() },
@@ -419,7 +452,7 @@ const db = vi.hoisted(() => ({
 vi.mock("@/lib/db", () => ({ prisma: db.prisma }));
 
 import { encrypt, sha256 } from "./crypto";
-import { findValidShareLink, loadReportData } from "./report";
+import { findValidShareLink, loadPeopleNames, loadReportData } from "./report";
 
 function log(over: Record<string, unknown>) {
   return {
@@ -479,7 +512,7 @@ describe("loadReportData", () => {
       log({ id: "q1", type: "CONQUISTA", occurredAt: at("2026-10-06", "15:00"), note: encrypt("Pediu água") }),
     ]);
     db.prisma.milestone.findMany.mockResolvedValue([
-      { id: "m1", childId: "c1", title: "Primeira frase", area: "COMUNICACAO", achievedAt: at("2026-10-06", "15:00"), note: encrypt("Pediu água") },
+      { id: "m1", childId: "c1", logId: "q1", title: "Primeira frase", area: "COMUNICACAO", achievedAt: at("2026-10-06", "15:00"), note: encrypt("Pediu água") },
     ]);
     db.prisma.foodItem.findMany.mockResolvedValue([
       { id: "f1", name: "Banana", status: "ACEITA", tries: 0 },
@@ -500,7 +533,7 @@ describe("loadReportData", () => {
     // série semanal a partir de 01/09 às 14:00 → uma data no período: 06/10
     db.prisma.eventAttendance.findMany.mockResolvedValue([]);
     db.prisma.question.findMany.mockResolvedValue([
-      { id: "qq1", childId: "c1", text: encrypt("Como ajudar no sono?"), forKind: "NEUROPEDIATRA", createdAt: at("2026-09-20") },
+      { id: "qq1", childId: "c1", text: encrypt("Como ajudar no sono?"), forKind: "NEUROPEDIATRA", createdAt: at("2026-10-03") },
     ]);
   });
 
@@ -554,6 +587,12 @@ describe("loadReportData", () => {
     // o registro de conquista que virou marco aparece uma vez só
     expect(d.conquests).toEqual([expect.objectContaining({ title: "Primeira frase", area: "COMUNICACAO", note: "Pediu água" })]);
     expect(d.questions).toEqual([expect.objectContaining({ text: "Como ajudar no sono?", forKind: "NEUROPEDIATRA" })]);
+    // só perguntas pendentes anotadas dentro do período (o link para a escola não mostra dúvidas antigas)
+    expect(db.prisma.question.findMany.mock.calls[0][0].where).toEqual({
+      childId: "c1",
+      answeredAt: null,
+      createdAt: { gte: from, lt: to },
+    });
     // anotações: nota e humor (sono e crise têm seção própria)
     expect(d.notes.map((n) => n.text)).toEqual(["Feliz no parque", "Recado da escola"]);
   });
@@ -574,6 +613,30 @@ describe("loadReportData", () => {
     const d = await loadReportData("c1", from, to, now);
     expect(d.therapies[0]).toMatchObject({ FALTA: 1, unmarked: 0, presencePct: 0 });
     expect(d.absences).toEqual([expect.objectContaining({ title: "Fono", type: "TERAPIA" })]);
+  });
+});
+
+describe("loadPeopleNames", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("junta equipe, membros e todas as crianças da família (inclusive arquivadas)", async () => {
+    db.prisma.contact.findMany.mockResolvedValue([{ name: "Dra. Beatriz Costa" }, { name: "" }]);
+    db.prisma.membership.findMany.mockResolvedValue([{ user: { name: "Ana Souza" } }]);
+    db.prisma.child.findMany.mockResolvedValue([
+      { name: "Lucas Souza", nickname: "Luquinha" },
+      { name: "Maria Souza", nickname: null },
+    ]);
+    const names = await loadPeopleNames("f1");
+    expect(names).toEqual({
+      people: ["Dra. Beatriz Costa", "Ana Souza"],
+      children: [
+        { name: "Lucas Souza", nickname: "Luquinha" },
+        { name: "Maria Souza", nickname: null },
+      ],
+    });
+    for (const fn of [db.prisma.contact.findMany, db.prisma.membership.findMany, db.prisma.child.findMany]) {
+      expect(fn.mock.calls[0][0].where).toEqual({ familyId: "f1" });
+    }
   });
 });
 

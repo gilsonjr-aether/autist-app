@@ -7,9 +7,9 @@ import { createChild } from "@/actions/crianca";
 
 export const metadata = { title: "Cadastrar criança" };
 
-export default async function NewChildPage({ searchParams }: { searchParams: Promise<{ arquivada?: string }> }) {
+export default async function NewChildPage({ searchParams }: { searchParams: Promise<{ arquivada?: string; excluida?: string }> }) {
   const ctx = await requireFamily();
-  const { arquivada } = await searchParams;
+  const { arquivada, excluida } = await searchParams;
   const children = await getChildren(ctx.family.id);
   const first = children.length === 0;
   const archived = ctx.isOwner
@@ -54,6 +54,7 @@ export default async function NewChildPage({ searchParams }: { searchParams: Pro
             Os registros ficaram guardados.{archived.length > 0 && " Se foi engano, é só restaurar logo abaixo."}
           </Notice>
         )}
+        {excluida && <Notice tone="pos" title="Dados excluídos.">A ficha e todos os registros daquela criança foram apagados.</Notice>}
         <ChildForm mode="create" action={createChild} values={EMPTY_CHILD_VALUES} />
         {ctx.isOwner && <ArchivedChildren items={archived} />}
       </div>

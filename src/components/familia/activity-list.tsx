@@ -18,12 +18,17 @@ function whenText(at: Date, now: Date): string {
   return day === "Hoje" || day === "Ontem" ? `${day}, ${formatTime(at)}` : formatDateTime(at);
 }
 
+/** Rodapé com a contagem certa: "A última ação…" ou "As últimas 12 ações…". */
+export function activityCountText(n: number): string {
+  return n === 1 ? "A última ação de quem participa da família." : `As últimas ${n} ações de quem participa da família.`;
+}
+
 /** "Quem fez o quê" na família, do mais recente para o mais antigo. */
 export function ActivityList({ items, now }: { items: ActivityItem[]; now: Date }) {
   return (
     <List
       title="Atividade recente"
-      footer={items.length > 0 ? `As últimas ${items.length} ações de quem participa da família. Cuidar de mim nunca aparece aqui.` : undefined}
+      footer={items.length > 0 ? `${activityCountText(items.length)} Cuidar de mim nunca aparece aqui.` : undefined}
     >
       {items.length === 0 ? (
         <EmptyState emoji="🕒">

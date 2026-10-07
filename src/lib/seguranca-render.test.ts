@@ -166,6 +166,10 @@ describe("/seguranca/acessos", () => {
     expect(html).toContain("Sair de todos os outros aparelhos");
     expect(html).toContain("Os outros aparelhos saíram da conta");
     expect(html).toContain("Senha trocada");
+    // rodapés contam o que aparece de verdade (sem "Os 20" fixo)
+    expect(html).toContain("Os 2 acessos mais recentes, no horário de Brasília.");
+    expect(html).toContain("A mudança mais recente.");
+    expect(html).not.toContain("Os 20 acessos");
   });
 
   it("explica quando ainda não há histórico", async () => {

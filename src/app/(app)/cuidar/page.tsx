@@ -189,7 +189,7 @@ export default async function SelfCarePage({ searchParams }: { searchParams: Sea
               ? "Ainda não há ninguém da rede de apoio com WhatsApp cadastrado. "
               : "Aparecem aqui as pessoas da rede de apoio e os contatos de emergência com celular. "}
             {ctx.canEdit ? (
-              <Link href="/saude/equipe/novo?tipo=REDE_APOIO" className="link">
+              <Link href="/saude/equipe/novo?tipo=REDE_APOIO&voltar=/cuidar" className="link">
                 Cadastrar alguém da rede de apoio
               </Link>
             ) : (

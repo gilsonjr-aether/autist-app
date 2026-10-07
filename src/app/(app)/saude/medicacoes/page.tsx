@@ -3,7 +3,15 @@ import { requireActiveChild } from "@/lib/access";
 import { Card, EmptyState, HealthDisclaimer, LinkRow, List, Notice, PageHeader, Stat } from "@/components/ui";
 import { Icon } from "@/components/icons";
 import { addDays, formatDate, parseLocalDate, toLocalDateInput, todayKey } from "@/lib/dates";
-import { MED_PRESCRIBED_NOTICE, adherence, adherenceTone, isOngoing, timesLabel, type Adherence } from "@/lib/medications";
+import {
+  MED_PRESCRIBED_NOTICE,
+  adherence,
+  adherenceText,
+  adherenceTone,
+  isOngoing,
+  timesLabel,
+  type Adherence,
+} from "@/lib/medications";
 import { callName } from "@/lib/crianca-profile";
 import { loadDoses, loadMedications } from "../_lib/data";
 
@@ -11,11 +19,6 @@ export const metadata = { title: "Medicações" };
 
 function pctText(a: Adherence): string {
   return a.pct === null ? "—" : `${a.pct}%`;
-}
-
-function adherenceSub(a: Adherence): string {
-  if (a.expected === 0) return "Nenhuma dose prevista";
-  return `${a.given} de ${a.expected} doses dadas`;
 }
 
 export default async function MedicationsPage({ searchParams }: { searchParams: Promise<{ excluida?: string }> }) {
@@ -27,16 +30,19 @@ export default async function MedicationsPage({ searchParams }: { searchParams: 
   const todayStart = parseLocalDate(today);
   const from30 = addDays(todayStart, -29);
   const from7 = addDays(todayStart, -6);
+  // Até o fim de hoje: doses de hoje contam quando passam da folga ou já foram
+  // marcadas. Mesma regra do relatório (medicationAdherence).
+  const tomorrow = addDays(todayStart, 1);
 
   const meds = await loadMedications(child.id);
   const doses = await loadDoses(
     child.id,
     meds.map((m) => m.id),
     from30,
-    addDays(todayStart, 1)
+    tomorrow
   );
-  const a7 = adherence(meds, doses, from7, now);
-  const a30 = adherence(meds, doses, from30, now);
+  const a7 = adherence(meds, doses, from7, tomorrow, now);
+  const a30 = adherence(meds, doses, from30, tomorrow, now);
   const ongoing = meds.filter((m) => isOngoing(m, today));
   const ended = meds.filter((m) => !isOngoing(m, today));
   const hasSchedule = meds.some((m) => m.times.length > 0);
@@ -89,12 +95,13 @@ export default async function MedicationsPage({ searchParams }: { searchParams: 
                   Doses dadas
                 </h2>
                 <div className="grid grid-cols-2 gap-2">
-                  <Stat label="Últimos 7 dias" value={pctText(a7)} sub={adherenceSub(a7)} tone={adherenceTone(a7.pct)} />
-                  <Stat label="Últimos 30 dias" value={pctText(a30)} sub={adherenceSub(a30)} tone={adherenceTone(a30.pct)} />
+                  <Stat label="Últimos 7 dias" value={pctText(a7)} sub={adherenceText(a7)} tone={adherenceTone(a7.pct)} />
+                  <Stat label="Últimos 30 dias" value={pctText(a30)} sub={adherenceText(a30)} tone={adherenceTone(a30.pct)} />
                 </div>
                 <p className="section-footer">
-                  Conta as doses marcadas como dadas sobre as previstas pelos horários. Horários sem marcação contam como não
-                  registrados — marque no painel de Saúde todo dia para o número ficar fiel.
+                  Conta as doses marcadas como dadas sobre as previstas pelos horários, desde o dia em que o remédio foi
+                  cadastrado aqui — a mesma conta do relatório. Horários sem marcação contam como não registrados — marque no
+                  painel de Saúde todo dia para o número ficar fiel.
                 </p>
               </section>
             )}
@@ -107,7 +114,7 @@ export default async function MedicationsPage({ searchParams }: { searchParams: 
                 <div className="row text-muted text-[0.95rem]">Nenhum remédio em uso agora.</div>
               ) : (
                 ongoing.map((m) => {
-                  const a = adherence([m], doses, from7, now);
+                  const a = adherence([m], doses, from7, tomorrow, now);
                   const starts = m.startDate && toLocalDateInput(m.startDate) > today ? `Começa em ${formatDate(m.startDate)}` : null;
                   return (
                     <LinkRow

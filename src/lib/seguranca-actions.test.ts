@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { decrypt, encrypt } from "./crypto";
-import { generateTotpSecret, totp } from "./totp";
+import { generateTotpSecret, totp, verifyTotp } from "./totp";
 
 /*
  * Server actions de Segurança com banco e sessão simulados: senha atual
@@ -30,7 +30,8 @@ const m = vi.hoisted(() => {
   const prisma = {
     user: { update: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn(), delete: vi.fn() },
     membership: { findMany: vi.fn() },
-    family: { deleteMany: vi.fn() },
+    family: { deleteMany: vi.fn(), update: vi.fn() },
+    shareLink: { updateMany: vi.fn() },
     loginEvent: { updateMany: vi.fn() },
     $transaction: vi.fn(),
   };
@@ -70,10 +71,29 @@ vi.mock("@/lib/auth", () => ({
   verifyPassword: m.verifyPassword,
   passwordProblem: (p: string) => (p.length < 8 ? "A senha precisa ter pelo menos 8 caracteres." : null),
 }));
+// Simula as checagens atômicas de src/lib/security.ts com a mesma regra:
+// bloqueio ativo recusa, erro conta falha (registerFailure), acerto devolve null.
 vi.mock("@/lib/security", () => ({
   registerFailure: m.registerFailure,
   clearFailures: m.clearFailures,
   recordLogin: m.recordLogin,
+  checkPasswordAttempt: async (u: { id: string; passwordHash: string; lockedUntil?: Date | null }, pw: string) => {
+    if (!pw) return "Digite sua senha atual.";
+    if (u.lockedUntil && u.lockedUntil > new Date()) return "Por segurança, a conta ficou bloqueada por alguns minutos depois de várias tentativas erradas. Tente de novo mais tarde.";
+    if (!(await m.verifyPassword(pw, u.passwordHash))) {
+      await m.registerFailure(u.id);
+      return "Senha atual incorreta.";
+    }
+    return null;
+  },
+  checkTotpAttempt: async (u: { id: string; totpSecret: string | null }, code: string) => {
+    if (!u.totpSecret) return "A verificação em duas etapas não está configurada.";
+    if (!verifyTotp(decrypt(u.totpSecret), code)) {
+      await m.registerFailure(u.id);
+      return "Código incorreto. Confira no aplicativo autenticador e tente de novo.";
+    }
+    return null;
+  },
 }));
 vi.mock("@/lib/db", () => ({ prisma: m.prisma }));
 vi.mock("@/lib/audit", () => ({ audit: m.audit }));
@@ -198,7 +218,8 @@ describe("verificação em duas etapas", () => {
     await expectRedirect(confirmTotp(undefined, form({ code: `${code.slice(0, 3)} ${code.slice(3)}`, password: RIGHT })), "/seguranca/duas-etapas?ativada=1");
     expect(m.prisma.user.updateMany).toHaveBeenCalledWith({
       where: { id: "ana", totpEnabled: false, totpSecret: m.user.totpSecret },
-      data: { totpEnabled: true },
+      // ligar o 2FA também desconecta os outros aparelhos
+      data: { totpEnabled: true, sessionVersion: { increment: 1 }, failedLogins: 0, lockedUntil: null },
     });
     expect(m.audit).toHaveBeenCalledWith({ user: m.user }, "TOTP_ON", "User", "ana", expect.any(String));
     expect(auditText()).not.toContain(code);
@@ -224,7 +245,10 @@ describe("verificação em duas etapas", () => {
     expect(m.prisma.user.update).not.toHaveBeenCalled();
 
     await expectRedirect(disableTotp(undefined, form({ code: totp(secret), password: RIGHT })), "/seguranca/duas-etapas?desativada=1");
-    expect(m.prisma.user.update).toHaveBeenCalledWith({ where: { id: "ana" }, data: { totpEnabled: false, totpSecret: null } });
+    expect(m.prisma.user.update).toHaveBeenCalledWith({
+      where: { id: "ana" },
+      data: { totpEnabled: false, totpSecret: null, totpLastStep: null, failedLogins: 0, lockedUntil: null },
+    });
     expect(m.audit).toHaveBeenCalledWith({ user: m.user }, "TOTP_OFF", "User", "ana", expect.any(String));
   });
 });
@@ -281,7 +305,10 @@ describe("privacidade e conta", () => {
 
     const r = await updateEmail(undefined, form({ email: " Nova@Exemplo.com ", password: RIGHT }));
     expect(r?.ok).toMatch(/E-mail alterado/);
-    expect(m.prisma.user.update).toHaveBeenCalledWith({ where: { id: "ana" }, data: { email: "nova@exemplo.com" } });
+    expect(m.prisma.user.update).toHaveBeenCalledWith({
+      where: { id: "ana" },
+      data: { email: "nova@exemplo.com", failedLogins: 0, lockedUntil: null },
+    });
     expect(auditText()).not.toContain("nova@exemplo.com");
   });
 

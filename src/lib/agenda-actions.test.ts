@@ -28,8 +28,9 @@ const m = vi.hoisted(() => {
     prisma: {
       event: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn(), findMany: vi.fn() },
       contact: { findFirst: vi.fn() },
-      eventAttendance: { upsert: vi.fn(), deleteMany: vi.fn() },
+      eventAttendance: { upsert: vi.fn(), deleteMany: vi.fn(), count: vi.fn(), updateMany: vi.fn() },
       family: { update: vi.fn(), findUnique: vi.fn() },
+      $transaction: vi.fn(),
     },
     audit: vi.fn(),
     revalidatePath: vi.fn(),
@@ -85,6 +86,11 @@ const validEvent = {
   notes: "levar o relatório da escola",
 };
 
+/** Data local (YYYY-MM-DD) daqui a `days` dias. */
+function toLocalDateInputFromToday(days: number): string {
+  return todayKey(addDays(parseLocalDate(todayKey()), days));
+}
+
 async function redirectOf(p: Promise<unknown>): Promise<string> {
   try {
     await p;
@@ -109,6 +115,8 @@ const weekly = {
 beforeEach(() => {
   vi.clearAllMocks();
   m.ctx.role = "OWNER";
+  m.prisma.$transaction.mockImplementation(async (fn: (tx: typeof m.prisma) => unknown) => fn(m.prisma));
+  m.prisma.eventAttendance.count.mockResolvedValue(0);
 });
 
 describe("createEvent", () => {
@@ -178,6 +186,60 @@ describe("updateEvent / deleteEvent", () => {
     const call = m.prisma.event.update.mock.calls[0][0];
     expect(call.where).toEqual({ id: "ev1" });
     expect(call.data.recurrenceUntil).toBeNull();
+  });
+
+  const pastDay = toLocalDateInputFromToday(-2);
+  const single = {
+    ...weekly,
+    recurrence: "NONE",
+    startsAt: parseLocalDateTime(pastDay, "14:00"),
+  };
+
+  it("compromisso único com presença anotada: mudar o horário leva a presença junto", async () => {
+    m.prisma.event.findFirst.mockResolvedValue({ ...single });
+    const url = await redirectOf(
+      updateEvent(undefined, form({ ...validEvent, id: "ev1", recurrence: "NONE", date: pastDay, time: "14:30" }))
+    );
+    expect(url).toBe("/agenda/ev1?salvo=1");
+    const newStart = parseLocalDateTime(pastDay, "14:30");
+    expect(m.prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(m.prisma.event.update.mock.calls[0][0].data.startsAt).toEqual(newStart);
+    expect(m.prisma.eventAttendance.count).toHaveBeenCalledWith({ where: { eventId: "ev1", occurrenceAt: newStart } });
+    expect(m.prisma.eventAttendance.updateMany).toHaveBeenCalledWith({
+      where: { eventId: "ev1", occurrenceAt: single.startsAt },
+      data: { occurrenceAt: newStart },
+    });
+  });
+
+  it("não sobrescreve presença que já exista no novo horário", async () => {
+    m.prisma.event.findFirst.mockResolvedValue({ ...single });
+    m.prisma.eventAttendance.count.mockResolvedValue(1);
+    await redirectOf(updateEvent(undefined, form({ ...validEvent, id: "ev1", recurrence: "NONE", date: pastDay, time: "14:30" })));
+    expect(m.prisma.event.update).toHaveBeenCalledTimes(1);
+    expect(m.prisma.eventAttendance.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("indo para um horário que ainda não chegou, “Aconteceu”/“Faltamos” ficam onde estavam", async () => {
+    m.prisma.event.findFirst.mockResolvedValue({ ...single });
+    const future = toLocalDateInputFromToday(30);
+    await redirectOf(updateEvent(undefined, form({ ...validEvent, id: "ev1", recurrence: "NONE", date: future })));
+    expect(m.prisma.eventAttendance.updateMany.mock.calls[0][0].where).toEqual({
+      eventId: "ev1",
+      occurrenceAt: single.startsAt,
+      status: { notIn: ["REALIZADA", "FALTA"] },
+    });
+  });
+
+  it("sem mudar o horário (ou em série que se repete) não mexe na presença", async () => {
+    m.prisma.event.findFirst.mockResolvedValue({ ...single });
+    await redirectOf(
+      updateEvent(undefined, form({ ...validEvent, id: "ev1", recurrence: "NONE", date: pastDay, title: "Fono (sala 2)" }))
+    );
+    m.prisma.event.findFirst.mockResolvedValue({ ...weekly });
+    await redirectOf(updateEvent(undefined, form({ ...validEvent, id: "ev1", time: "15:00" })));
+    expect(m.prisma.$transaction).not.toHaveBeenCalled();
+    expect(m.prisma.eventAttendance.updateMany).not.toHaveBeenCalled();
+    expect(m.prisma.event.update).toHaveBeenCalledTimes(2);
   });
 
   it("exclusão é reversível (deletedAt)", async () => {

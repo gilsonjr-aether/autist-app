@@ -5,6 +5,7 @@
  */
 
 import { formatWeekdayLong, localHour } from "./dates";
+import { docStatus, needsAttention } from "./documents";
 
 /* ───────────── Saudação e período do dia ───────────── */
 
@@ -148,6 +149,40 @@ export function docsAlertText(expired: number, soon: number, days = 30): string 
   if (expired > 0) return exp;
   if (soon > 0) return `${plural(soon, "documento vence", "documentos vencem")} nos próximos ${days} dias`;
   return "";
+}
+
+export type HomeDocLike = { kind: string; expiresAt: Date | null; issuedAt?: Date | null; createdAt?: Date | null };
+
+/** Tipos genéricos: dois documentos "Outro" quase nunca são o mesmo papel renovado. */
+const GENERIC_DOC_KINDS = new Set(["OUTRO"]);
+
+/**
+ * `b` é mais novo que `a`: emitido depois (quando os dois têm data de
+ * emissão), senão vale até depois, senão foi cadastrado depois.
+ */
+function isNewer(b: HomeDocLike, a: HomeDocLike): boolean {
+  if (a.issuedAt && b.issuedAt) return b.issuedAt.getTime() > a.issuedAt.getTime();
+  if (a.expiresAt && b.expiresAt) return b.expiresAt.getTime() > a.expiresAt.getTime();
+  if (a.createdAt && b.createdAt) return b.createdAt.getTime() > a.createdAt.getTime();
+  return false;
+}
+
+/**
+ * Documentos que pedem atenção na tela inicial (vencidos ou vencendo em até
+ * 30 dias). Um documento vencido não conta quando existe outro do mesmo tipo,
+ * mais novo e ainda válido (sem validade, em dia ou vencendo): é a receita
+ * renovada cobrindo as antigas, como no checklist da Saúde. Assim a família
+ * não precisa apagar o histórico para o aviso sumir.
+ */
+export function docsNeedingAttention<T extends HomeDocLike>(docs: readonly T[], now: Date): T[] {
+  return docs.filter((d) => {
+    if (!needsAttention(d.expiresAt, now)) return false;
+    if (docStatus(d.expiresAt, now).kind !== "VENCIDO" || !d.kind || GENERIC_DOC_KINDS.has(d.kind)) return true;
+    const replaced = docs.some(
+      (o) => o !== d && o.kind === d.kind && docStatus(o.expiresAt, now).kind !== "VENCIDO" && isNewer(o, d)
+    );
+    return !replaced;
+  });
 }
 
 /** "1 pergunta anotada para a próxima consulta". */
@@ -345,7 +380,7 @@ export function moreGroups(opts: { canEdit: boolean; childName?: string | null; 
         { href: "/saude", emoji: "🩺", title: "Painel da saúde", subtitle: "Remédios de hoje, documentos e perguntas" },
         { href: "/saude/medicacoes", emoji: "💊", title: "Medicações", subtitle: "Horários e doses do que foi prescrito" },
         { href: "/saude/documentos", emoji: "📄", title: "Documentos", subtitle: "Laudo, receitas, CIPTEA e validades" },
-        { href: "/saude/equipe", emoji: "👩‍⚕️", title: "Equipe e contatos", subtitle: "Terapeutas, médicos, escola e rede de apoio" },
+        { href: "/saude/equipe", emoji: "👩‍⚕️", title: "Equipe", subtitle: "Terapeutas, médicos, escola e rede de apoio" },
         { href: "/saude/perguntas", emoji: "❓", title: "Perguntas para a consulta", subtitle: "Anote para não esquecer na hora" },
       ],
     },
@@ -354,7 +389,7 @@ export function moreGroups(opts: { canEdit: boolean; childName?: string | null; 
       title: "Diário",
       items: [
         { href: "/padroes", emoji: "📊", title: "Padrões", subtitle: "O que os registros mostram" },
-        { href: "/diario/alimentos", emoji: "🥦", title: "Alimentação", subtitle: "Aceita, experimentando e recusa" },
+        { href: "/diario/alimentos", emoji: "🥦", title: "Seletividade alimentar", subtitle: "Aceita, experimentando e recusa" },
         { href: "/diario/conquistas", emoji: "⭐", title: "Conquistas", subtitle: "Cada passo, comemorado" },
       ],
     },
@@ -398,7 +433,7 @@ export function moreGroups(opts: { canEdit: boolean; childName?: string | null; 
         {
           href: "/agenda/assinar",
           emoji: "📲",
-          title: "Calendário no celular",
+          title: "Agenda no celular",
           subtitle: "Lembretes das terapias no seu calendário",
           editorOnly: true,
         },

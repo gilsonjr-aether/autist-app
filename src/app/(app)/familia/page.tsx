@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { requireFamily } from "@/lib/access";
 import { RELATIONS, labelOf } from "@/lib/constants";
@@ -5,6 +6,7 @@ import { formatDate } from "@/lib/dates";
 import { leaveProblem, ownerCount, sortMembers } from "@/lib/familia-rules";
 import { isVisibleActivity, targetsPerson } from "@/lib/familia-activity";
 import { roleLabel } from "@/lib/invites";
+import { isStrongCalendarToken } from "@/lib/ics";
 import { Card, Chip, EmptyState, List, Notice, PageHeader } from "@/components/ui";
 import { ActionForm } from "@/components/action-form";
 import { ConfirmSubmit, SubmitButton } from "@/components/submit-button";
@@ -19,7 +21,7 @@ export const metadata = { title: "Família" };
 
 const ACTIVITY_SHOWN = 40;
 
-type SearchParams = Promise<{ removido?: string; cancelado?: string; erro?: string }>;
+type SearchParams = Promise<{ removido?: string; agenda?: string; cancelado?: string; erro?: string }>;
 
 const ERRORS: Record<string, string> = {
   permissao: "Só a pessoa responsável principal pode fazer isso.",
@@ -61,6 +63,7 @@ export default async function FamilyPage({ searchParams }: { searchParams: Searc
   );
   const owners = ownerCount(members);
   const leaveBlock = leaveProblem(members, ctx.user.id);
+  const calendarLink = isStrongCalendarToken(ctx.family.calendarToken);
 
   // Nomes para a atividade: quem fez e, quando é uma pessoa, quem foi o alvo (inclui quem já saiu).
   const visibleLogs = logs.filter((l) => isVisibleActivity(l.entity));
@@ -104,7 +107,17 @@ export default async function FamilyPage({ searchParams }: { searchParams: Searc
       <div className="space-y-7">
         {sp.removido && (
           <Notice tone="pos" title="Pessoa removida.">
-            Ela não tem mais acesso aos dados da família. Os convites que ela tinha criado foram cancelados.
+            Ela não tem mais acesso aos dados da família. Os convites e os links de relatório que ela tinha criado foram
+            cancelados.
+          </Notice>
+        )}
+        {sp.removido && sp.agenda && (
+          <Notice tone="warn" title="O link da agenda no celular mudou.">
+            Para essa pessoa parar de receber os compromissos, o link antigo do calendário deixou de funcionar. Quem assina a
+            agenda no celular precisa assinar de novo.{" "}
+            <Link href="/agenda/assinar" className="link">
+              Assinar a agenda de novo
+            </Link>
           </Notice>
         )}
         {sp.cancelado && (
@@ -149,6 +162,7 @@ export default async function FamilyPage({ searchParams }: { searchParams: Searc
               isMe={m.userId === ctx.user.id}
               manage={ctx.isOwner}
               isLastOwner={m.role === "OWNER" && owners <= 1}
+              calendarLink={calendarLink}
             />
           ))}
         </List>
@@ -272,6 +286,12 @@ export default async function FamilyPage({ searchParams }: { searchParams: Searc
                   Você deixa de ver e registrar os dados de {ctx.family.name}. Sua conta continua existindo. Para voltar, só com
                   um novo convite.
                 </p>
+                {ctx.canEdit && (
+                  <p className="text-[0.85rem] text-muted">
+                    Os links de relatório e os convites que você criou nesta família deixam de funcionar
+                    {calendarLink ? ", e o link da agenda no celular é trocado para quem continua na família" : ""}.
+                  </p>
+                )}
                 <ActionForm action={leaveFamily} className="space-y-2">
                   <input type="hidden" name="familyId" value={familyId} />
                   <ConfirmSubmit

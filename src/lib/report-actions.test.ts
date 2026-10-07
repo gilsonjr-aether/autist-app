@@ -45,7 +45,13 @@ const m = vi.hoisted(() => {
     isAiConfigured: vi.fn(() => true),
     generateReportSummary: vi.fn(),
     loadReportData: vi.fn(),
-    loadPeopleNames: vi.fn(async () => ["Dra. Beatriz Costa"]),
+    loadPeopleNames: vi.fn(async () => ({
+      people: ["Dra. Beatriz Costa"],
+      children: [
+        { name: "Lucas Andrade", nickname: "Luquinha" },
+        { name: "Sofia Andrade", nickname: "Sofi" },
+      ],
+    })),
   };
 });
 
@@ -143,6 +149,9 @@ const aiForm = () => form({ childId: "c1", de: "2026-09-08", ate: "2026-10-07" }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.ctx.role = "OWNER";
+  m.ctx.canEdit = true;
+  m.ctx.isOwner = true;
   m.ctx.user.aiConsent = true;
   m.child.archivedAt = null;
   m.isAiConfigured.mockReturnValue(true);
@@ -155,7 +164,6 @@ describe("generateAiSummary", () => {
   it("gera o resumo sem nomes, registra auditoria e devolve quantos restam", async () => {
     const r = await generateAiSummary(undefined, aiForm());
     expect(r).toEqual({ text: "## Visão geral\nResumo.", remaining: 6 });
-    // quem só visualiza também pode: não exige EDITOR
     expect(m.requireChild).toHaveBeenCalledWith("c1");
     const payload: string = m.generateReportSummary.mock.calls[0][0];
     expect(payload).not.toMatch(/Lucas|Luquinha|Andrade|Beatriz/);
@@ -163,6 +171,41 @@ describe("generateAiSummary", () => {
     expect(payload).not.toContain("anotação geral");
     expect(m.audit).toHaveBeenCalledWith(m.ctx, "AI_SUMMARY", "Child", "c1", "Resumo com IA gerado");
     expect(m.prisma.auditLog.count.mock.calls[0][0].where).toMatchObject({ userId: "u1", action: "AI_SUMMARY" });
+  });
+
+  it("só a responsável principal (OWNER) gera, mesmo que VIEWER/EDITOR tenham ligado a opção", async () => {
+    for (const role of ["VIEWER", "EDITOR"]) {
+      m.ctx.role = role;
+      m.ctx.isOwner = false;
+      m.ctx.canEdit = role === "EDITOR";
+      m.ctx.user.aiConsent = true;
+      const r = await generateAiSummary(undefined, aiForm());
+      expect(r?.error).toMatch(/só a responsável principal/);
+    }
+    expect(m.loadReportData).not.toHaveBeenCalled();
+    expect(m.loadPeopleNames).not.toHaveBeenCalled();
+    expect(m.generateReportSummary).not.toHaveBeenCalled();
+    expect(m.audit).not.toHaveBeenCalled();
+  });
+
+  it("vale o consentimento da responsável principal", async () => {
+    m.ctx.user.aiConsent = false;
+    expect((await generateAiSummary(undefined, aiForm()))?.error).toMatch(/Segurança e privacidade/);
+    expect(m.generateReportSummary).not.toHaveBeenCalled();
+  });
+
+  it("tira do texto os nomes dos irmãos, da família e da equipe, com ou sem acento", async () => {
+    const report = fakeReport();
+    report.crises[0].antecedent = "A Sofi pegou o tablet e a Dra. Beatriz chegou";
+    report.crises[0].behavior = "Lucas chorou com a SOFIA";
+    report.crises[0].consequence = "luquinha e sofia dormiram";
+    m.loadReportData.mockResolvedValue(report);
+    await generateAiSummary(undefined, aiForm());
+    expect(m.loadPeopleNames).toHaveBeenCalledWith("fam1");
+    const payload: string = m.generateReportSummary.mock.calls[0][0];
+    expect(payload).not.toMatch(/sofi|sofia|lucas|luquinha|beatriz|andrade/i);
+    expect(payload).toContain("A [nome] pegou o tablet e a Dra. [nome] chegou");
+    expect(payload).toContain("A criança chorou com a [nome]");
   });
 
   it("exige consentimento e chave configurada", async () => {

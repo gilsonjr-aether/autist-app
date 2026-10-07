@@ -13,9 +13,9 @@ import { childFormSchema, childPlainColumns, validateChildDates, type ChildFormI
 import { idStr } from "@/lib/saude-forms";
 
 /*
- * Criança: cadastrar outra, editar a ficha, arquivar e restaurar.
- * Editar e cadastrar exigem EDITOR; arquivar/restaurar é gestão da família
- * (OWNER). A criança é sempre conferida contra a família ativa.
+ * Criança: cadastrar outra, editar a ficha, arquivar, restaurar e excluir.
+ * Editar e cadastrar exigem EDITOR; arquivar/restaurar/excluir é gestão da
+ * família (OWNER). A criança é sempre conferida contra a família ativa.
  */
 
 /** Limite de crianças ativas por família (evita cadastro em massa por engano). */
@@ -120,6 +120,57 @@ export async function archiveChild(_prev: ActionState, fd: FormData): Promise<Ac
     const remaining = await prisma.child.count({ where: { familyId: ctx.family.id, archivedAt: null } });
     revalidateChild();
     target = remaining > 0 ? "/crianca?arquivada=1" : "/crianca/nova?arquivada=1";
+  } catch (e) {
+    return actionError(e);
+  }
+  redirect(target);
+}
+
+/**
+ * Confere o nome digitado para excluir: sem diferenciar maiúsculas, acentos
+ * e espaços extras (teclado do celular), mas o nome inteiro.
+ */
+function isChildNameConfirmation(typed: unknown, name: string): boolean {
+  if (typeof typed !== "string") return false;
+  const norm = (s: string) =>
+    s
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLocaleLowerCase("pt-BR");
+  const t = norm(typed);
+  return t.length > 0 && t === norm(name);
+}
+
+/**
+ * Exclui DEFINITIVAMENTE a criança e tudo o que foi registrado sobre ela
+ * (LGPD art. 18, VI): ficha, diário, marcos, alimentos, remédios e doses,
+ * documentos, perguntas, rotinas, direitos, compromissos dela na agenda,
+ * links de relatório e os contatos da equipe ligados só a ela. Só a
+ * responsável principal (OWNER), digitando o nome da criança para confirmar.
+ */
+export async function deleteChild(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  let target: string;
+  try {
+    const p = parseForm(childIdSchema, fd);
+    if (!p.ok) return { error: p.error };
+    const { ctx, child } = await requireChild(p.data.childId, "OWNER");
+    if (!isChildNameConfirmation(fd.get("confirmName"), child.name)) {
+      return { error: "O nome digitado não confere. Digite o nome da criança como aparece acima para confirmar." };
+    }
+    await prisma.$transaction(async (tx) => {
+      // Contato.childId não tem cascata no banco: apaga os ligados só a esta criança.
+      await tx.contact.deleteMany({ where: { familyId: ctx.family.id, childId: child.id } });
+      // O resto vai pela cascata do schema (onDelete: Cascade em tudo que é da criança).
+      await tx.child.deleteMany({ where: { id: child.id, familyId: ctx.family.id } });
+    });
+    await audit(ctx, "DELETE", "Child", child.id, "Criança e todos os registros dela excluídos");
+    const store = await cookies();
+    if (store.get(ACTIVE_CHILD_COOKIE)?.value === child.id) store.delete(ACTIVE_CHILD_COOKIE);
+    const remaining = await prisma.child.count({ where: { familyId: ctx.family.id, archivedAt: null } });
+    revalidateChild();
+    target = remaining > 0 ? "/crianca?excluida=1" : "/crianca/nova?excluida=1";
   } catch (e) {
     return actionError(e);
   }

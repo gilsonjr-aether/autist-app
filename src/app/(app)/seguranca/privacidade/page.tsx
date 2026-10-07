@@ -44,7 +44,10 @@ export default async function PrivacyPage() {
             </p>
             <ul className="space-y-1.5 text-[0.88rem] text-muted list-disc pl-5">
               <li>Vem desligado e só funciona se você ativar.</li>
-              <li>Vale só para você: cada pessoa da família decide por si.</li>
+              <li>
+                Só a <strong>responsável principal</strong> da família pode gerar o resumo, e vale o consentimento dela. Para as
+                outras pessoas, esta opção não envia nada.
+              </li>
               <li>Você pode desativar a qualquer momento. Depois disso, nada mais é enviado.</li>
               <li>O resumo descreve os registros. Ele não faz diagnóstico nem indica tratamento.</li>
             </ul>
@@ -102,7 +105,9 @@ export default async function PrivacyPage() {
             <li className="flex gap-3">
               <span aria-hidden="true">🗝️</span>
               <span>
-                Anotações do diário, a ficha da criança e outros textos sensíveis são guardados criptografados (AES-256).
+                Anotações do diário, a ficha da criança, observações de saúde, perguntas para a consulta e outras anotações são
+                guardadas criptografadas (AES-256). Nomes de remédios, tipos de documento e alimentos ficam legíveis no banco para
+                o app conseguir organizar e lembrar.
               </span>
             </li>
             <li className="flex gap-3">

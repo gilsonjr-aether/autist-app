@@ -13,6 +13,8 @@ const m = vi.hoisted(() => ({
     membership: { findMany: vi.fn() },
     selfCareCheckin: { findMany: vi.fn() },
     loginEvent: { findMany: vi.fn() },
+    auditLog: { findMany: vi.fn() },
+    invite: { findMany: vi.fn() },
     contact: { findMany: vi.fn() },
     event: { findMany: vi.fn() },
     child: { findMany: vi.fn() },
@@ -139,6 +141,34 @@ beforeEach(() => {
       userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
     },
   ]);
+  m.prisma.auditLog.findMany.mockResolvedValue([
+    { action: "EXPORT", entity: "User", summary: "Cópia dos dados baixada", familyId: null, createdAt: d("2026-10-05T12:00:00Z") },
+    { action: "CREATE", entity: "LogEntry", summary: "Registro de crise", familyId: "f1", createdAt: d("2026-10-01T18:05:00Z") },
+    { action: "UPDATE", entity: "User", summary: "Resumo com IA ativado", familyId: null, createdAt: d("2026-09-01T12:00:00Z") },
+    { action: "LEAVE", entity: "Membership", summary: "Saiu da família", familyId: "f-antiga", createdAt: d("2026-08-01T12:00:00Z") },
+  ]);
+  m.prisma.invite.findMany.mockResolvedValue([
+    {
+      label: "Vó Maria",
+      role: "EDITOR",
+      relation: "AVO",
+      createdAt: d("2026-01-11T10:00:00Z"),
+      expiresAt: d("2026-01-18T10:00:00Z"),
+      usedAt: d("2026-01-11T12:00:00Z"),
+      revokedAt: null,
+      family: { name: "Família do Theo" },
+    },
+    {
+      label: "Babá",
+      role: "VIEWER",
+      relation: null,
+      createdAt: d("2026-10-06T10:00:00Z"),
+      expiresAt: d("2026-10-13T10:00:00Z"),
+      usedAt: null,
+      revokedAt: null,
+      family: { name: "Família do Theo" },
+    },
+  ]);
   m.prisma.contact.findMany.mockResolvedValue([
     {
       childId: "c1",
@@ -197,6 +227,8 @@ describe("buildAccountExport", () => {
       ...selectedKeys(m.prisma.membership.findMany.mock.calls),
       ...selectedKeys(m.prisma.selfCareCheckin.findMany.mock.calls),
       ...selectedKeys(m.prisma.loginEvent.findMany.mock.calls),
+      ...selectedKeys(m.prisma.auditLog.findMany.mock.calls),
+      ...selectedKeys(m.prisma.invite.findMany.mock.calls),
       ...selectedKeys(m.prisma.contact.findMany.mock.calls),
       ...selectedKeys(m.prisma.event.findMany.mock.calls),
       ...selectedKeys(m.prisma.child.findMany.mock.calls),
@@ -255,5 +287,34 @@ describe("buildAccountExport", () => {
 
     const acesso = (out.historicoDeAcessos as Record<string, unknown>[])[0];
     expect(acesso).toMatchObject({ deuCerto: true, oQueAconteceu: "Entrada com senha", aparelho: "iPhone · Safari" });
+  });
+
+  it("inclui a atividade da pessoa e os convites que ela criou, sem token", async () => {
+    const out = await buildAccountExport(user, d("2026-10-07T12:00:00Z"));
+    expect(m.prisma.auditLog.findMany.mock.calls[0][0].where).toEqual({ userId: "ana" });
+    expect(m.prisma.invite.findMany.mock.calls[0][0].where).toEqual({ createdById: "ana" });
+    expect(Object.keys(m.prisma.invite.findMany.mock.calls[0][0].select)).not.toContain("tokenHash");
+
+    const atividade = out.atividade as Record<string, unknown>[];
+    expect(atividade).toHaveLength(4);
+    expect(atividade[0]).toMatchObject({ quando: "2026-10-05T12:00:00.000Z", detalhe: "Cópia dos dados baixada", acao: "EXPORT", area: "User" });
+    expect(atividade[0]).not.toHaveProperty("familia");
+    expect(atividade[1]).toMatchObject({ oQueFez: "adicionou um registro do diário", familia: "Família do Theo" });
+    expect(atividade[3]).toMatchObject({ oQueFez: "saiu da família", familia: "Família de que você não participa mais" });
+
+    expect(out.convitesCriados).toEqual([
+      expect.objectContaining({ familia: "Família do Theo", paraQuem: "Vó Maria", papel: "Pode registrar e editar", relacao: "Avó / Avô", situacao: "Aceito" }),
+      expect.objectContaining({ paraQuem: "Babá", papel: "Só visualiza", relacao: null, situacao: "Esperando resposta", canceladoEm: null }),
+    ]);
+    expect(forbiddenExportKeys(out)).toEqual([]);
+  });
+
+  it("histórico de acessos sem corte por quantidade, com os bloqueios pelo e-mail", async () => {
+    await buildAccountExport(user);
+    const args = m.prisma.loginEvent.findMany.mock.calls[0][0];
+    expect(args.take).toBeUndefined();
+    expect(args.where).toEqual({
+      OR: [{ userId: "ana" }, { userId: null, email: "ana@exemplo.com", reason: "RATE_LIMIT" }],
+    });
   });
 });

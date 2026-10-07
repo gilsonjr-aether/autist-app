@@ -16,7 +16,7 @@ import {
   type CurrentUser,
 } from "@/lib/auth";
 import { checkPasswordAttempt, checkTotpAttempt, recordLogin } from "@/lib/security";
-import { encrypt } from "@/lib/crypto";
+import { encrypt, randomToken } from "@/lib/crypto";
 import { generateTotpSecret } from "@/lib/totp";
 import { audit } from "@/lib/audit";
 import { parseForm } from "@/lib/forms";
@@ -362,6 +362,21 @@ export async function deleteAccount(_prev: ActionState, fd: FormData): Promise<A
         if (ids.length > 0) {
           await tx.user.updateMany({ where: { activeFamilyId: { in: ids } }, data: { activeFamilyId: null } });
           await tx.family.deleteMany({ where: { id: { in: ids } } });
+        }
+        // Nas famílias que continuam: os links de relatório que a pessoa criou
+        // param de valer e o link do calendário muda (ela pode ter assinado).
+        const remaining = memberships.filter((m) => !ids.includes(m.familyId));
+        if (remaining.length > 0) {
+          const famIds = remaining.map((m) => m.familyId);
+          await tx.shareLink.updateMany({
+            where: { createdById: user.id, revokedAt: null, child: { familyId: { in: famIds } } },
+            data: { revokedAt: new Date() },
+          });
+          for (const m of remaining) {
+            if (m.role !== "VIEWER") {
+              await tx.family.update({ where: { id: m.familyId }, data: { calendarToken: randomToken(24) } });
+            }
+          }
         }
         // Registros de acesso (data, IP) podem ser guardados por até 6 meses
         // (Marco Civil da Internet): ficam sem vínculo com a conta.

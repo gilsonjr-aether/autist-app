@@ -21,15 +21,19 @@ export type ContactFormValues = {
 export function ContactForm({
   values,
   childOptions,
+  returnTo,
 }: {
   values: ContactFormValues;
   /** Crianças da família (o select só aparece quando há mais de uma). */
   childOptions: { id: string; label: string }[];
+  /** Tela para onde voltar depois de salvar (validada de novo na action). */
+  returnTo?: string | null;
 }) {
   const editing = Boolean(values.id);
   return (
     <ActionForm action={saveContact} className="space-y-6">
       {values.id && <input type="hidden" name="id" value={values.id} />}
+      {returnTo && <input type="hidden" name="voltar" value={returnTo} />}
 
       <section className="card p-4 space-y-4" aria-label="Quem é">
         <Field label="Nome" htmlFor="ct-name">
@@ -73,8 +77,8 @@ export function ContactForm({
           <span>Contato de emergência</span>
         </label>
         <p className="text-[0.78rem] text-muted -mt-2 ml-0.5">
-          Aparece no cartão de apresentação da criança. Para pessoas da família, escolha o tipo “Rede de apoio”: elas aparecem
-          como responsáveis.
+          Aparece no cartão de apresentação da criança. Para pessoas da família e amigas, escolha o tipo “Rede de apoio”: no
+          cartão elas aparecem como rede de apoio.
         </p>
       </section>
 

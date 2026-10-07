@@ -69,7 +69,7 @@ export default async function DocumentsPage({ searchParams }: { searchParams: Se
           </div>
         )}
 
-        <List title="Os que costumam ser pedidos" footer="Toque em um item que falta para cadastrar.">
+        <List title="Os que costumam ser pedidos" footer={ctx.canEdit ? "Toque em um item que falta para cadastrar." : undefined}>
           {list.map((item) => {
             const kind = optionOf(DOC_KINDS, item.kind);
             const body = (

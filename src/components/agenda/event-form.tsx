@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import type { ActionState } from "@/lib/access";
 import { ActionForm } from "@/components/action-form";
 import { SubmitButton } from "@/components/submit-button";
@@ -139,10 +138,11 @@ export function EventForm({ action, values, childOptions, contactOptions, submit
           htmlFor="ev-contact"
           hint={
             <>
-              Não está na lista?{" "}
-              <Link href="/saude/equipe" className="link">
-                Cadastre na equipe de cuidado
-              </Link>
+              Não está na lista? Salve sem profissional e escolha depois, ao editar. Para cadastrar agora,{" "}
+              {/* Abre em outra aba para não perder o que já foi preenchido aqui. */}
+              <a href="/saude/equipe/novo" target="_blank" rel="noopener noreferrer" className="link">
+                abra a equipe de cuidado em outra aba
+              </a>
               .
             </>
           }

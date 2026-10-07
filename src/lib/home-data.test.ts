@@ -106,9 +106,11 @@ beforeEach(() => {
     args?.where?.id === "l9" ? { id: "l9", type: "HUMOR" } : { id: "any" }
   );
   db.childDocument.findMany.mockResolvedValue([
-    { title: "Receita", expiresAt: parseLocalDate("2026-10-20") },
-    { title: "Laudo", expiresAt: parseLocalDate("2026-10-01") },
-    { title: "Carteirinha", expiresAt: parseLocalDate("2026-12-31") },
+    { kind: "RECEITA", title: "Receita", expiresAt: parseLocalDate("2026-10-20"), issuedAt: null, createdAt: parseLocalDate("2026-09-20") },
+    { kind: "LAUDO", title: "Laudo", expiresAt: parseLocalDate("2026-10-01"), issuedAt: null, createdAt: parseLocalDate("2025-10-01") },
+    { kind: "CARTEIRINHA_PLANO", title: "Carteirinha", expiresAt: parseLocalDate("2026-12-31"), issuedAt: null, createdAt: parseLocalDate("2026-01-01") },
+    // receita antiga vencida, já substituída pela nova: não entra no aviso
+    { kind: "RECEITA", title: "Receita velha", expiresAt: parseLocalDate("2026-08-20"), issuedAt: null, createdAt: parseLocalDate("2026-07-20") },
   ]);
   db.question.count.mockResolvedValue(2);
   db.selfCareCheckin.findFirst.mockResolvedValue(null);

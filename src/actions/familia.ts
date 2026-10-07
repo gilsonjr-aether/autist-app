@@ -26,14 +26,25 @@ import {
   isPlausibleInviteToken,
   roleLabel,
 } from "@/lib/invites";
-import { leaveProblem, removalProblem, roleChangeProblem } from "@/lib/familia-rules";
+import { isStrongCalendarToken } from "@/lib/ics";
+import {
+  accessLoss,
+  leaveProblem,
+  removalProblem,
+  revokedAccessText,
+  roleChangeProblem,
+  type AccessLoss,
+  type RevokedAccess,
+} from "@/lib/familia-rules";
 
 /*
  * Família: nome, pessoas e papéis, convites e saída.
  * Gestão (renomear, convidar, mudar papel, remover) exige OWNER na família
  * ATIVA; tudo é buscado com familyId do contexto (nunca só pelo id).
  * Mudanças de papel, remoções e saídas rodam em transação serializável para
- * que a família nunca fique sem nenhum responsável principal.
+ * que a família nunca fique sem nenhum responsável principal. Na mesma
+ * transação, quem perde acesso perde também o que criou com ele: convites
+ * pendentes, links de relatório e o link secreto do calendário.
  */
 
 const FAMILY_PATH = "/familia";
@@ -57,6 +68,59 @@ function revalidateFamily() {
 async function clearActiveChild() {
   const store = await cookies();
   store.delete(ACTIVE_CHILD_COOKIE);
+}
+
+/**
+ * Desfaz o que a pessoa não pode mais ter depois de sair, ser removida ou
+ * perder papel (ver accessLoss): convites pendentes que ela criou, links de
+ * relatório que ela criou nas crianças DESTA família e, se ela podia ver o
+ * link do calendário e a família tem um link ativo, troca o token do feed
+ * (o antigo para de funcionar na hora). Roda dentro da transação da mudança.
+ */
+async function revokeLostAccess(
+  tx: Prisma.TransactionClient,
+  familyId: string,
+  userId: string,
+  loss: AccessLoss,
+  now: Date
+): Promise<RevokedAccess> {
+  const out: RevokedAccess = { invites: 0, shareLinks: 0, calendarRotated: false };
+  if (loss.invites) {
+    const r = await tx.invite.updateMany({
+      where: { familyId, createdById: userId, usedAt: null, revokedAt: null, expiresAt: { gt: now } },
+      data: { revokedAt: now },
+    });
+    out.invites = r.count;
+  }
+  if (loss.shareLinks) {
+    const r = await tx.shareLink.updateMany({
+      where: { createdById: userId, child: { familyId }, revokedAt: null, expiresAt: { gt: now } },
+      data: { revokedAt: now },
+    });
+    out.shareLinks = r.count;
+  }
+  if (loss.calendar) {
+    const family = await tx.family.findUnique({ where: { id: familyId }, select: { calendarToken: true } });
+    if (family && isStrongCalendarToken(family.calendarToken)) {
+      await tx.family.update({ where: { id: familyId }, data: { calendarToken: randomToken(24) } });
+      out.calendarRotated = true;
+    }
+  }
+  return out;
+}
+
+/** Registra na atividade da família o que foi desfeito (sem dado sensível). */
+async function auditRevoked(ctx: { user: { id: string }; family: { id: string } }, r: RevokedAccess): Promise<void> {
+  if (r.shareLinks > 0) {
+    await audit(
+      ctx,
+      "REVOKE",
+      "ShareLink",
+      null,
+      r.shareLinks === 1 ? "1 link do relatório cancelado (acesso retirado)" : `${r.shareLinks} links do relatório cancelados (acesso retirado)`
+    );
+  }
+  if (r.calendarRotated) await audit(ctx, "UPDATE", "Family", ctx.family.id, "Link do calendário trocado (acesso retirado)");
 }
 
 // ───────────────────────── Nome da família ─────────────────────────
@@ -192,13 +256,18 @@ const roleSchema = z.object({
   relation: oneOf(RELATIONS, "Escolha a relação com a família").optional(),
 });
 
-/** OWNER muda o papel (e a relação) de alguém, sem deixar a família sem responsável principal. */
+/**
+ * OWNER muda o papel (e a relação) de alguém, sem deixar a família sem
+ * responsável principal. Quem perde papel perde também o que dependia dele
+ * (convites pendentes, links de relatório, link do calendário).
+ */
 export async function changeMemberRole(_prev: ActionState, fd: FormData): Promise<ActionState> {
   try {
     const p = parseForm(roleSchema, fd);
     if (!p.ok) return { error: p.error };
     const ctx = await requireFamily("OWNER");
     const familyId = ctx.family.id;
+    const now = new Date();
 
     const result = await prisma.$transaction(async (tx) => {
       const members = await tx.membership.findMany({ where: { familyId }, select: { id: true, userId: true, role: true, relation: true } });
@@ -211,19 +280,27 @@ export async function changeMemberRole(_prev: ActionState, fd: FormData): Promis
       const relationChanged = relation !== target.relation;
       if (!roleChanged && !relationChanged) return { unchanged: true } as const;
       await tx.membership.update({ where: { id: target.id }, data: { role: p.data.role, relation } });
-      return { targetUserId: target.userId, roleChanged, relationChanged } as const;
+      const revoked = roleChanged
+        ? await revokeLostAccess(tx, familyId, target.userId, accessLoss(target.role, p.data.role), now)
+        : null;
+      return { targetUserId: target.userId, roleChanged, relationChanged, revoked } as const;
     }, SERIALIZABLE);
 
     if ("error" in result) return { error: result.error };
     if ("unchanged" in result) return { ok: "Nada mudou." };
+    const isSelf = result.targetUserId === ctx.user.id;
     if (result.roleChanged) {
       await audit(ctx, "ROLE", "Membership", result.targetUserId, `Papel alterado para ${roleLabel(p.data.role).toLowerCase()}`);
     } else {
       await audit(ctx, "UPDATE", "Membership", result.targetUserId, "Relação com a família alterada");
     }
+    if (result.revoked) await auditRevoked(ctx, result.revoked);
     revalidateFamily();
-    if (result.targetUserId === ctx.user.id) revalidatePath("/", "layout");
-    return { ok: result.roleChanged ? `Pronto: agora “${roleLabel(p.data.role)}”.` : "Relação atualizada." };
+    if (isSelf) revalidatePath("/", "layout");
+    if (result.revoked?.calendarRotated) revalidatePath("/agenda/assinar");
+    if (!result.roleChanged) return { ok: "Relação atualizada." };
+    const extra = result.revoked ? revokedAccessText(result.revoked, isSelf) : "";
+    return { ok: `Pronto: agora “${roleLabel(p.data.role)}”.${extra ? ` ${extra}` : ""}` };
   } catch (e) {
     if (isWriteConflict(e)) return { error: CONFLICT_MESSAGE };
     return actionError(e);
@@ -232,13 +309,19 @@ export async function changeMemberRole(_prev: ActionState, fd: FormData): Promis
 
 const memberSchema = z.object({ memberId: idStr("Pessoa não encontrada.") });
 
-/** OWNER remove alguém da família. Os convites pendentes criados por essa pessoa são cancelados. */
+/**
+ * OWNER remove alguém da família. Na mesma transação são cancelados os
+ * convites pendentes e os links de relatório criados por essa pessoa e, se
+ * ela via o link do calendário, o link é trocado.
+ */
 export async function removeMember(_prev: ActionState, fd: FormData): Promise<ActionState> {
+  let calendarRotated = false;
   try {
     const p = parseForm(memberSchema, fd);
     if (!p.ok) return { error: p.error };
     const ctx = await requireFamily("OWNER");
     const familyId = ctx.family.id;
+    const now = new Date();
 
     const result = await prisma.$transaction(async (tx) => {
       const members = await tx.membership.findMany({ where: { familyId }, select: { id: true, userId: true, role: true } });
@@ -247,27 +330,31 @@ export async function removeMember(_prev: ActionState, fd: FormData): Promise<Ac
       const problem = removalProblem(members, ctx.user.id, target.userId);
       if (problem) return { error: problem } as const;
       await tx.membership.delete({ where: { id: target.id } });
-      await tx.invite.updateMany({
-        where: { familyId, createdById: target.userId, usedAt: null, revokedAt: null },
-        data: { revokedAt: new Date() },
-      });
+      const revoked = await revokeLostAccess(tx, familyId, target.userId, accessLoss(target.role, null), now);
       await tx.user.updateMany({ where: { id: target.userId, activeFamilyId: familyId }, data: { activeFamilyId: null } });
-      return { targetUserId: target.userId } as const;
+      return { targetUserId: target.userId, revoked } as const;
     }, SERIALIZABLE);
 
     if ("error" in result) return { error: result.error };
     await audit(ctx, "REMOVE", "Membership", result.targetUserId, "Pessoa removida da família");
+    await auditRevoked(ctx, result.revoked);
+    calendarRotated = result.revoked.calendarRotated;
     revalidateFamily();
+    if (calendarRotated) revalidatePath("/agenda/assinar");
   } catch (e) {
     if (isWriteConflict(e)) return { error: CONFLICT_MESSAGE };
     return actionError(e);
   }
-  redirect(`${FAMILY_PATH}?removido=1`);
+  redirect(`${FAMILY_PATH}?removido=1${calendarRotated ? "&agenda=1" : ""}`);
 }
 
 const leaveSchema = z.object({ familyId: idStr("Família não encontrada.") });
 
-/** Qualquer pessoa sai da família ativa — menos quem é o último responsável principal. */
+/**
+ * Qualquer pessoa sai da família ativa — menos quem é o último responsável
+ * principal. Convites e links de relatório que ela criou são cancelados e,
+ * se ela via o link do calendário, o link da família é trocado.
+ */
 export async function leaveFamily(_prev: ActionState, fd: FormData): Promise<ActionState> {
   try {
     const p = parseForm(leaveSchema, fd);
@@ -279,6 +366,7 @@ export async function leaveFamily(_prev: ActionState, fd: FormData): Promise<Act
     }
     const familyId = ctx.family.id;
     const userId = ctx.user.id;
+    const now = new Date();
 
     const result = await prisma.$transaction(async (tx) => {
       const members = await tx.membership.findMany({ where: { familyId }, select: { id: true, userId: true, role: true } });
@@ -286,17 +374,15 @@ export async function leaveFamily(_prev: ActionState, fd: FormData): Promise<Act
       if (problem) return { error: problem } as const;
       const me = members.find((m) => m.userId === userId)!;
       await tx.membership.delete({ where: { id: me.id } });
-      await tx.invite.updateMany({
-        where: { familyId, createdById: userId, usedAt: null, revokedAt: null },
-        data: { revokedAt: new Date() },
-      });
+      const revoked = await revokeLostAccess(tx, familyId, userId, accessLoss(me.role, null), now);
       const next = await tx.membership.findFirst({ where: { userId }, orderBy: { createdAt: "asc" }, select: { familyId: true } });
       await tx.user.update({ where: { id: userId }, data: { activeFamilyId: next?.familyId ?? null } });
-      return { ok: true } as const;
+      return { revoked } as const;
     }, SERIALIZABLE);
 
     if ("error" in result) return { error: result.error };
     await audit(ctx, "LEAVE", "Membership", userId, "Saiu da família");
+    await auditRevoked(ctx, result.revoked);
     await clearActiveChild();
     revalidatePath("/", "layout");
   } catch (e) {

@@ -59,6 +59,23 @@ export default async function EditChildPage() {
           </section>
         )}
 
+        {ctx.isOwner && (
+          <section aria-labelledby="excluir-dados" className="space-y-2">
+            <h2 id="excluir-dados" className="section-title">
+              Excluir dados
+            </h2>
+            <Card>
+              <p className="text-[0.9rem] text-muted mb-3">
+                Quer apagar de vez a ficha de {name} e tudo o que foi registrado (diário, saúde, agenda, rotinas e documentos)?
+                Isso vale para toda a família e não dá para desfazer.
+              </p>
+              <Link href={`/crianca/excluir/${child.id}`} className="btn btn-secondary w-full text-neg">
+                <Icon name="trash" size={18} /> Excluir os dados de {name}
+              </Link>
+            </Card>
+          </section>
+        )}
+
         <p className="text-center">
           <Link href="/crianca" className="link">
             Cancelar e voltar

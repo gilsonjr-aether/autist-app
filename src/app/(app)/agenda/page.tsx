@@ -246,14 +246,17 @@ export default async function AgendaPage({ searchParams }: { searchParams: Searc
           </>
         )}
 
-        <List>
-          <LinkRow
-            href="/agenda/assinar"
-            icon={<RowIcon name="phone" color="#2e7d9b" />}
-            title="Receber lembretes no celular"
-            subtitle="Assine a agenda no iPhone ou no Google Agenda"
-          />
-        </List>
+        {/* Assinar a agenda é só para quem cuida da família (a tela bloqueia VIEWER). */}
+        {ctx.canEdit && (
+          <List>
+            <LinkRow
+              href="/agenda/assinar"
+              icon={<RowIcon name="phone" color="#2e7d9b" />}
+              title="Receber lembretes no celular"
+              subtitle="Assine a agenda no iPhone ou no Google Agenda"
+            />
+          </List>
+        )}
       </div>
     </>
   );

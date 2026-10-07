@@ -4,7 +4,8 @@ import Anthropic from "@anthropic-ai/sdk";
 /*
  * Resumo do relatório com IA (opcional). Só é usado quando:
  *   1. ANTHROPIC_API_KEY está definida no servidor;
- *   2. a pessoa ativou o consentimento separado (User.aiConsent).
+ *   2. quem pede é a responsável principal da família (OWNER) e ativou o
+ *      consentimento separado (User.aiConsent).
  * O texto enviado já sai sem nomes (ver buildAiPayload/makeNameScrubber em
  * report-utils.ts) e a resposta NÃO é gravada no banco.
  */

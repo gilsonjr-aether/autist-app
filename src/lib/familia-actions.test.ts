@@ -18,8 +18,9 @@ const m = vi.hoisted(() => {
     families: [],
   };
   const prisma = {
-    family: { update: vi.fn() },
+    family: { update: vi.fn(), findUnique: vi.fn() },
     invite: { count: vi.fn(), create: vi.fn(), updateMany: vi.fn(), findUnique: vi.fn() },
+    shareLink: { updateMany: vi.fn() },
     membership: { findMany: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn(), delete: vi.fn(), create: vi.fn() },
     user: { update: vi.fn(), updateMany: vi.fn() },
     $transaction: vi.fn(),
@@ -92,11 +93,16 @@ async function redirectOf(p: Promise<unknown>): Promise<string> {
 }
 
 const TOKEN = "AbCdEfGhIjKlMnOpQrStUvWxYz012345";
+/** Link do calendário ativo (token forte); o padrão antigo (cuid) não vale como link. */
+const CAL_TOKEN = "Zz9Yy8Xx7Ww6Vv5Uu4Tt3Ss2Rr1Qq0Pp_-AbCd";
 
 beforeEach(() => {
   vi.clearAllMocks();
   m.requireFamily.mockImplementation(async () => m.ctx);
   m.prisma.$transaction.mockImplementation(async (fn: (tx: typeof m.prisma) => unknown) => fn(m.prisma));
+  m.prisma.invite.updateMany.mockResolvedValue({ count: 0 });
+  m.prisma.shareLink.updateMany.mockResolvedValue({ count: 0 });
+  m.prisma.family.findUnique.mockResolvedValue({ calendarToken: CAL_TOKEN });
   m.headerValues["x-forwarded-proto"] = "https";
   m.headerValues.host = "app.exemplo.com";
 });
@@ -232,6 +238,61 @@ describe("mudar papel", () => {
     const r = await changeMemberRole(undefined, form({ memberId: "m-pedro", role: "ADMIN" }));
     expect(r?.error).toBe("Escolha um papel válido.");
   });
+
+  it("tirar o acesso de editar cancela os links de relatório dela e troca o link do calendário, na transação", async () => {
+    m.prisma.membership.findMany.mockResolvedValue(members);
+    m.prisma.shareLink.updateMany.mockResolvedValue({ count: 2 });
+    const r = await changeMemberRole(undefined, form({ memberId: "m-pedro", role: "VIEWER" }));
+    expect(m.prisma.shareLink.updateMany).toHaveBeenCalledWith({
+      where: { createdById: "pedro", child: { familyId: "fam1" }, revokedAt: null, expiresAt: { gt: expect.any(Date) } },
+      data: { revokedAt: expect.any(Date) },
+    });
+    expect(m.prisma.family.findUnique).toHaveBeenCalledWith({ where: { id: "fam1" }, select: { calendarToken: true } });
+    const cal = m.prisma.family.update.mock.calls[0][0];
+    expect(cal.where).toEqual({ id: "fam1" });
+    expect(cal.data.calendarToken).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(cal.data.calendarToken).not.toBe(CAL_TOKEN);
+    // EDITOR não convida: nada de convites para cancelar
+    expect(m.prisma.invite.updateMany).not.toHaveBeenCalled();
+    expect(r?.ok).toContain("2 links de relatório criados por essa pessoa foram cancelados.");
+    expect(r?.ok).toContain("assinar de novo");
+    expect(m.audit).toHaveBeenCalledWith(m.ctx, "REVOKE", "ShareLink", null, expect.stringContaining("2 links"));
+    expect(m.audit).toHaveBeenCalledWith(m.ctx, "UPDATE", "Family", "fam1", expect.stringContaining("Link do calendário trocado"));
+  });
+
+  it("responsável que vira editor perde só os convites pendentes que criou", async () => {
+    m.prisma.membership.findMany.mockResolvedValue([...members, { id: "m-bia", userId: "bia", role: "OWNER", relation: "AVO" }]);
+    m.prisma.invite.updateMany.mockResolvedValue({ count: 1 });
+    const r = await changeMemberRole(undefined, form({ memberId: "m-bia", role: "EDITOR" }));
+    expect(m.prisma.invite.updateMany).toHaveBeenCalledWith({
+      where: { familyId: "fam1", createdById: "bia", usedAt: null, revokedAt: null, expiresAt: { gt: expect.any(Date) } },
+      data: { revokedAt: expect.any(Date) },
+    });
+    expect(m.prisma.shareLink.updateMany).not.toHaveBeenCalled();
+    expect(m.prisma.family.update).not.toHaveBeenCalled();
+    expect(r?.ok).toBe("Pronto: agora “Pode registrar e editar”. 1 convite criado por essa pessoa foi cancelado.");
+  });
+
+  it("promover ou mudar só a relação não cancela nada", async () => {
+    m.prisma.membership.findMany.mockResolvedValue(members);
+    expect((await changeMemberRole(undefined, form({ memberId: "m-pedro", role: "OWNER" })))?.ok).toBe(
+      "Pronto: agora “Responsável principal”."
+    );
+    expect((await changeMemberRole(undefined, form({ memberId: "m-pedro", role: "EDITOR", relation: "TIO" })))?.ok).toBe(
+      "Relação atualizada."
+    );
+    expect(m.prisma.invite.updateMany).not.toHaveBeenCalled();
+    expect(m.prisma.shareLink.updateMany).not.toHaveBeenCalled();
+    expect(m.prisma.family.update).not.toHaveBeenCalled();
+  });
+
+  it("família sem link do calendário: nada a trocar", async () => {
+    m.prisma.membership.findMany.mockResolvedValue(members);
+    m.prisma.family.findUnique.mockResolvedValue({ calendarToken: "ckx1abcd0000qwerty12345" });
+    const r = await changeMemberRole(undefined, form({ memberId: "m-pedro", role: "VIEWER" }));
+    expect(m.prisma.family.update).not.toHaveBeenCalled();
+    expect(r?.ok).toBe("Pronto: agora “Só visualiza”.");
+  });
 });
 
 describe("remover pessoa", () => {
@@ -240,9 +301,17 @@ describe("remover pessoa", () => {
     { id: "m-pedro", userId: "pedro", role: "EDITOR" },
   ];
 
-  it("remove, cancela convites dela e limpa a família ativa dela", async () => {
+  it("remove, cancela convites e links dela, troca o calendário e limpa a família ativa dela", async () => {
     m.prisma.membership.findMany.mockResolvedValue(members);
-    expect(await redirectOf(removeMember(undefined, form({ memberId: "m-pedro" })))).toBe("/familia?removido=1");
+    m.prisma.shareLink.updateMany.mockResolvedValue({ count: 1 });
+    expect(await redirectOf(removeMember(undefined, form({ memberId: "m-pedro" })))).toBe("/familia?removido=1&agenda=1");
+    expect(m.prisma.shareLink.updateMany.mock.calls[0][0].where).toMatchObject({
+      createdById: "pedro",
+      child: { familyId: "fam1" },
+      revokedAt: null,
+    });
+    expect(m.prisma.family.update.mock.calls[0][0].data.calendarToken).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    expect(m.audit).toHaveBeenCalledWith(m.ctx, "UPDATE", "Family", "fam1", expect.stringContaining("Link do calendário trocado"));
     expect(m.requireFamily).toHaveBeenCalledWith("OWNER");
     expect(m.prisma.membership.delete).toHaveBeenCalledWith({ where: { id: "m-pedro" } });
     expect(m.prisma.invite.updateMany.mock.calls[0][0].where).toMatchObject({ familyId: "fam1", createdById: "pedro" });
@@ -251,6 +320,26 @@ describe("remover pessoa", () => {
       data: { activeFamilyId: null },
     });
     expect(m.audit).toHaveBeenCalledWith(m.ctx, "REMOVE", "Membership", "pedro", "Pessoa removida da família");
+  });
+
+  it("quem só visualiza nunca viu o link do calendário: a família não precisa assinar de novo", async () => {
+    m.prisma.membership.findMany.mockResolvedValue([...members, { id: "m-lu", userId: "lu", role: "VIEWER" }]);
+    expect(await redirectOf(removeMember(undefined, form({ memberId: "m-lu" })))).toBe("/familia?removido=1");
+    expect(m.prisma.shareLink.updateMany).toHaveBeenCalled();
+    expect(m.prisma.family.findUnique).not.toHaveBeenCalled();
+    expect(m.prisma.family.update).not.toHaveBeenCalled();
+  });
+
+  it("se algo falha na transação, nada é cancelado pela metade (tudo dentro do $transaction)", async () => {
+    m.prisma.membership.findMany.mockResolvedValue(members);
+    m.prisma.$transaction.mockImplementationOnce(async (fn: (tx: typeof m.prisma) => unknown) => {
+      const tx = { ...m.prisma, shareLink: { updateMany: vi.fn().mockRejectedValue(new Error("falhou")) } };
+      return fn(tx as typeof m.prisma);
+    });
+    const r = await removeMember(undefined, form({ memberId: "m-pedro" }));
+    expect(r?.error).toBeTruthy();
+    expect(m.prisma.shareLink.updateMany).not.toHaveBeenCalled();
+    expect(m.audit).not.toHaveBeenCalled();
   });
 
   it("não remove a si mesma", async () => {
@@ -284,7 +373,13 @@ describe("sair da família", () => {
       { id: "m-bia", userId: "bia", role: "OWNER" },
     ]);
     m.prisma.membership.findFirst.mockResolvedValue({ familyId: "fam2" });
+    m.prisma.shareLink.updateMany.mockResolvedValue({ count: 1 });
     expect(await redirectOf(leaveFamily(undefined, form({ familyId: "fam1" })))).toBe("/");
+    // o que ela criou nesta família deixa de funcionar, e o link do calendário muda para quem fica
+    expect(m.prisma.invite.updateMany.mock.calls[0][0].where).toMatchObject({ familyId: "fam1", createdById: "ana" });
+    expect(m.prisma.shareLink.updateMany.mock.calls[0][0].where).toMatchObject({ createdById: "ana", child: { familyId: "fam1" } });
+    expect(m.prisma.family.update.mock.calls[0][0].where).toEqual({ id: "fam1" });
+    expect(m.audit).toHaveBeenCalledWith(m.ctx, "REVOKE", "ShareLink", null, expect.stringContaining("1 link"));
     expect(m.requireFamily).toHaveBeenCalledWith();
     expect(m.prisma.membership.delete).toHaveBeenCalledWith({ where: { id: "m-ana" } });
     expect(m.prisma.user.update).toHaveBeenCalledWith({ where: { id: "ana" }, data: { activeFamilyId: "fam2" } });

@@ -104,7 +104,7 @@ export default async function AccessPage({ searchParams }: { searchParams: Searc
           title="Histórico de acessos"
           footer={
             events.length > 0
-              ? `Os ${HISTORY_SHOWN} acessos mais recentes, no horário de Brasília. O IP aparece incompleto para proteger a sua privacidade.`
+              ? `${events.length === 1 ? "O acesso mais recente" : `Os ${events.length} acessos mais recentes`}, no horário de Brasília. O IP aparece incompleto para proteger a sua privacidade.`
               : undefined
           }
         >
@@ -143,7 +143,9 @@ export default async function AccessPage({ searchParams }: { searchParams: Searc
 
         <List
           title="Mudanças na segurança da conta"
-          footer={changes.length > 0 ? `As ${CHANGES_SHOWN} mudanças mais recentes.` : undefined}
+          footer={
+            changes.length > 0 ? (changes.length === 1 ? "A mudança mais recente." : `As ${changes.length} mudanças mais recentes.`) : undefined
+          }
         >
           {changes.length === 0 ? (
             <EmptyState emoji="🛡️">

@@ -11,7 +11,7 @@ import { decryptProfile } from "./_lib/profile";
 
 export const metadata = { title: "Criança" };
 
-type SearchParams = Promise<{ salvo?: string; nova?: string; arquivada?: string; restaurada?: string }>;
+type SearchParams = Promise<{ salvo?: string; nova?: string; arquivada?: string; restaurada?: string; excluida?: string }>;
 
 function InfoRow({ emoji, label, children }: { emoji: string; label: string; children: React.ReactNode }) {
   return (
@@ -58,6 +58,7 @@ export default async function ChildPage({ searchParams }: { searchParams: Search
         {sp.arquivada && (
           <Notice title="Criança arquivada.">Os registros dela ficam guardados. Você pode restaurar quando quiser, logo abaixo.</Notice>
         )}
+        {sp.excluida && <Notice tone="pos" title="Dados excluídos.">A ficha e todos os registros daquela criança foram apagados.</Notice>}
 
         <section className="card overflow-hidden" aria-label={`Sobre ${name}`}>
           <div className="p-5 flex items-center gap-4" style={{ background: `${child.color}1f` }}>

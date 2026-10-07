@@ -41,11 +41,14 @@ export default async function PresentationCardPage({ searchParams }: { searchPar
 
   const contacts = await prisma.contact.findMany({
     where: { familyId: ctx.family.id, isEmergency: true, OR: [{ childId: null }, { childId: child.id }] },
-    select: { id: true, name: true, kind: true, phone: true, isEmergency: true },
+    select: { id: true, name: true, kind: true, phone: true, isEmergency: true, updatedAt: true },
     orderBy: { name: "asc" },
     take: 20,
   });
   const { guardians, others } = emergencyContacts(contacts);
+  // Data das informações do cartão (ficha e contatos), não a de hoje: quem
+  // recebe precisa saber se a alergia ou o telefone podem estar desatualizados.
+  const updatedAt = new Date(Math.max(child.updatedAt.getTime(), ...contacts.map((c) => c.updatedAt?.getTime() ?? 0)));
 
   const communicationLine = child.communication ? COMMUNICATION_FIRST_PERSON[child.communication] : undefined;
   const has: Record<CardSectionKey, boolean> = {
@@ -143,7 +146,7 @@ export default async function PresentationCardPage({ searchParams }: { searchPar
                           <span className="font-semibold">{c.name}</span>
                           <span className="text-muted text-[0.9rem]">
                             {" "}
-                            · {c.kind === "REDE_APOIO" ? "Responsável" : labelOf(CONTACT_KINDS, c.kind, "Contato")}
+                            · {c.kind === "REDE_APOIO" ? "Rede de apoio" : labelOf(CONTACT_KINDS, c.kind, "Contato")}
                           </span>
                         </span>
                         {c.phone &&
@@ -165,7 +168,7 @@ export default async function PresentationCardPage({ searchParams }: { searchPar
                 📞 Nenhum contato de emergência ainda. Na Equipe, marque “Contato de emergência” em quem pode ser chamado (você,
                 o pai, a avó…).{" "}
                 {ctx.canEdit && (
-                  <Link href="/saude/equipe/novo?tipo=REDE_APOIO&emergencia=1" className="link">
+                  <Link href="/saude/equipe/novo?tipo=REDE_APOIO&emergencia=1&voltar=/crianca/cartao" className="link">
                     Cadastrar contato
                   </Link>
                 )}
@@ -174,7 +177,7 @@ export default async function PresentationCardPage({ searchParams }: { searchPar
           </div>
 
           <footer className="px-5 sm:px-6 pb-4 text-[0.75rem] text-muted">
-            Cartão feito com carinho pela minha família · atualizado em {formatDate(new Date())}
+            Cartão feito com carinho pela minha família · informações atualizadas em {formatDate(updatedAt)}
           </footer>
         </article>
 

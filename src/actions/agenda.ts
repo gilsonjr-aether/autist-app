@@ -127,7 +127,28 @@ export async function updateEvent(_prev: ActionState, fd: FormData): Promise<Act
     if ("error" in r) return { error: r.error };
     const existing = await findFamilyEvent(r.ctx, idParse.data);
     if (!existing) return { error: "Compromisso não encontrado nesta família." };
-    await prisma.event.update({ where: { id: existing.id }, data: r.data });
+    const newStart = r.data.startsAt;
+    if (existing.recurrence === "NONE" && existing.startsAt.getTime() !== newStart.getTime()) {
+      // Compromisso único mudou de horário: a presença anotada vai junto para
+      // a nova data (senão o relatório conta duas vezes e o "Como foi?" volta).
+      await prisma.$transaction(async (tx) => {
+        await tx.event.update({ where: { id: existing.id }, data: r.data });
+        const taken = await tx.eventAttendance.count({ where: { eventId: existing.id, occurrenceAt: newStart } });
+        if (taken === 0) {
+          await tx.eventAttendance.updateMany({
+            where: {
+              eventId: existing.id,
+              occurrenceAt: existing.startsAt,
+              // "Aconteceu"/"Faltamos" não vão para um horário que ainda não chegou.
+              ...(newStart.getTime() > Date.now() ? { status: { notIn: [...PAST_ONLY_STATUSES] } } : {}),
+            },
+            data: { occurrenceAt: newStart },
+          });
+        }
+      });
+    } else {
+      await prisma.event.update({ where: { id: existing.id }, data: r.data });
+    }
     id = existing.id;
     await audit(r.ctx, "UPDATE", "Event", existing.id, `Compromisso editado (${labelOf(EVENT_TYPES, r.data.type)})`);
     revalidateAgenda(existing.id);
