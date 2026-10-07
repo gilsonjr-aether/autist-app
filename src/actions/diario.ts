@@ -124,7 +124,7 @@ export async function saveLog(_prev: ActionState, formData: FormData): Promise<A
       await prisma.$transaction(async (tx) => {
         await tx.logEntry.update({ where: { id: existing.id }, data: columns });
         if (input.type === "CONQUISTA") {
-          const linked = await findLinkedMilestone(child.id, existing.occurredAt, tx);
+          const linked = await findLinkedMilestone(child.id, existing.id, tx);
           if (input.milestone) {
             const data = {
               title: input.milestone.title,
@@ -133,7 +133,7 @@ export async function saveLog(_prev: ActionState, formData: FormData): Promise<A
               note: encryptOpt(input.note),
             };
             if (linked) await tx.milestone.update({ where: { id: linked.id }, data });
-            else await tx.milestone.create({ data: { ...data, childId: child.id } });
+            else await tx.milestone.create({ data: { ...data, childId: child.id, logId: existing.id } });
           } else if (linked) {
             await tx.milestone.delete({ where: { id: linked.id } });
           }
@@ -148,6 +148,7 @@ export async function saveLog(_prev: ActionState, formData: FormData): Promise<A
           await tx.milestone.create({
             data: {
               childId: child.id,
+              logId: created.id,
               title: input.milestone.title,
               area: input.milestone.area,
               achievedAt: input.occurredAt,
@@ -186,7 +187,7 @@ export async function deleteLog(formData: FormData): Promise<void> {
       } else {
         await prisma.$transaction(async (tx) => {
           if (log.type === "CONQUISTA") {
-            const linked = await findLinkedMilestone(log.childId, log.occurredAt, tx);
+            const linked = await findLinkedMilestone(log.childId, log.id, tx);
             if (linked) await tx.milestone.delete({ where: { id: linked.id } });
           }
           await tx.logEntry.delete({ where: { id: log.id } });

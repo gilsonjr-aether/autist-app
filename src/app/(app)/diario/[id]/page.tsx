@@ -33,7 +33,7 @@ export default async function LogDetailPage({
   const log = decryptLog(raw);
   const [authors, linked] = await Promise.all([
     authorLabels(ctx, [log.authorId]),
-    log.type === "CONQUISTA" ? findLinkedMilestone(log.childId, log.occurredAt) : Promise.resolve(null),
+    log.type === "CONQUISTA" ? findLinkedMilestone(log.childId, log.id) : Promise.resolve(null),
   ]);
   const opt = logTypeOption(log.type);
   const name = childCallName(raw.child);

@@ -509,18 +509,54 @@ function nameTokens(name: string): string[] {
     .filter(Boolean);
 }
 
+/** Sem acentos e em minúsculas: "Antônio" e "ANTONIO" viram "antonio". */
+export function foldName(s: string): string {
+  return s.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("pt-BR");
+}
+
+/** Letras que costumam aparecer com ou sem acento (ou cedilha/til). */
+const ACCENT_VARIANTS: Record<string, string> = {
+  a: "aàáâãäå",
+  e: "eèéêë",
+  i: "iìíîï",
+  o: "oòóôõö",
+  u: "uùúûü",
+  c: "cç",
+  n: "nñ",
+  y: "yýÿ",
+};
+
+/**
+ * Trecho de regex que casa a palavra com ou sem acento: "antonio" casa
+ * "Antônio", "Antonio" e "Antônio" (acento digitado separado).
+ */
+function accentInsensitive(token: string): string {
+  return [...foldName(token)]
+    .map((ch) => (ACCENT_VARIANTS[ch] ? `[${ACCENT_VARIANTS[ch]}]` : escapeRegExp(ch)) + "\\p{M}*")
+    .join("");
+}
+
 export type NameScrubber = (text: string) => string;
+
+/** Nome e apelido de uma criança (a do relatório ou outra da família). */
+export type ChildNames = { name: string; nickname?: string | null };
+
+/** Nomes a apagar antes do envio à IA: pessoas (equipe, membros) e crianças da família. */
+export type FamilyNames = { people: string[]; children: ChildNames[] };
 
 /**
  * Cria uma função que tira nomes de textos livres antes de enviá-los à IA:
  * - nome completo, primeiro nome e apelido da criança → "a criança";
  * - outras partes do nome da criança (sobrenomes) → "[nome]";
+ * - nomes e apelidos das outras crianças da família (irmãos) → "[nome]";
  * - nomes de outras pessoas (equipe, família) → "[nome]".
- * Não diferencia maiúsculas nem quebra palavras ("Ana" não mexe em "banana").
+ * Não diferencia maiúsculas nem acentos ("Joao" = "João") e não quebra
+ * palavras ("Ana" não mexe em "banana").
  */
 export function makeNameScrubber(
-  child: { name: string; nickname?: string | null },
-  otherNames: readonly string[] = []
+  child: ChildNames,
+  otherNames: readonly string[] = [],
+  otherChildren: readonly ChildNames[] = []
 ): NameScrubber {
   const terms = new Map<string, { pattern: string; repl: string }>();
   const add = (raw: string, repl: string, minLen: number) => {
@@ -528,22 +564,28 @@ export function makeNameScrubber(
     if (tokens.length === 0) return;
     const joined = tokens.join(" ");
     if (joined.length < minLen) return;
-    const key = joined.toLocaleLowerCase("pt-BR");
-    if (terms.has(key)) return; // o primeiro (criança) tem prioridade
-    terms.set(key, { pattern: tokens.map(escapeRegExp).join("[\\s.-]+"), repl });
+    const key = foldName(joined);
+    if (terms.has(key)) return; // o primeiro (criança do relatório) tem prioridade
+    terms.set(key, { pattern: tokens.map(accentInsensitive).join("[\\s.-]+"), repl });
   };
 
-  const childTokens = nameTokens(child.name);
-  add(child.name, "a criança", 2);
-  if (child.nickname) add(child.nickname, "a criança", 2);
-  // Nome composto ("João Pedro", "Ana-Clara") e primeiro nome
-  if (childTokens.length > 2 && !NAME_PARTICLES.has(childTokens[1].toLocaleLowerCase("pt-BR"))) {
-    add(childTokens.slice(0, 2).join(" "), "a criança", 2);
-  }
-  if (childTokens[0]) add(childTokens[0], "a criança", 2);
-  for (const t of childTokens.slice(1)) {
-    if (!NAME_PARTICLES.has(t.toLocaleLowerCase("pt-BR"))) add(t, "[nome]", 3);
-  }
+  /** Nome completo, apelido, nome composto, primeiro nome e sobrenomes. */
+  const addChild = (c: ChildNames, repl: string) => {
+    const tokens = nameTokens(c.name);
+    add(c.name, repl, 2);
+    if (c.nickname) add(c.nickname, repl, 2);
+    // Nome composto ("João Pedro", "Ana-Clara") e primeiro nome
+    if (tokens.length > 2 && !NAME_PARTICLES.has(foldName(tokens[1]))) {
+      add(tokens.slice(0, 2).join(" "), repl, 2);
+    }
+    if (tokens[0]) add(tokens[0], repl, 2);
+    for (const t of tokens.slice(1)) {
+      if (!NAME_PARTICLES.has(foldName(t))) add(t, "[nome]", 3);
+    }
+  };
+
+  addChild(child, "a criança");
+  for (const other of otherChildren) addChild(other, "[nome]");
   for (const other of otherNames) {
     const tokens = nameTokens(other);
     if (tokens.length === 0) continue;
@@ -551,7 +593,7 @@ export function makeNameScrubber(
     // Primeiro nome "de verdade" (pula títulos: "Dra. Ana Souza" → "Ana")
     const firstReal = tokens.find((t) => {
       const low = t.toLocaleLowerCase("pt-BR");
-      return !NOT_NAMES.has(low) && !NAME_PARTICLES.has(low);
+      return !NOT_NAMES.has(low) && !NOT_NAMES.has(foldName(t)) && !NAME_PARTICLES.has(foldName(t));
     });
     if (firstReal) add(firstReal, "[nome]", 3);
   }
@@ -563,7 +605,7 @@ export function makeNameScrubber(
 
   return (text: string) =>
     text.replace(re, (match: string, offset: number, whole: string) => {
-      const key = nameTokens(match).join(" ").toLocaleLowerCase("pt-BR");
+      const key = foldName(nameTokens(match).join(" "));
       const repl = byKey.get(key) ?? "[nome]";
       // "Pedro chorou." → "A criança chorou."
       const before = whole.slice(0, offset);

@@ -48,7 +48,11 @@ export function byLine(labels: Map<string, string>, authorId: string | null): st
 
 type Tx = Prisma.TransactionClient;
 
-/** Marco criado a partir de um registro de conquista (mesmo horário). */
-export function findLinkedMilestone(childId: string, occurredAt: Date, db: Tx | typeof prisma = prisma) {
-  return db.milestone.findFirst({ where: { childId, achievedAt: occurredAt } });
+/**
+ * Marco criado a partir de um registro de conquista, pelo id do registro
+ * (Milestone.logId). Nunca pelo horário: dois registros no mesmo minuto
+ * pegariam o marco um do outro.
+ */
+export function findLinkedMilestone(childId: string, logId: string, db: Tx | typeof prisma = prisma) {
+  return db.milestone.findFirst({ where: { childId, logId } });
 }

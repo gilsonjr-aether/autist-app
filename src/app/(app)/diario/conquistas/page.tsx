@@ -26,7 +26,7 @@ export default async function ConquestsPage({ searchParams }: { searchParams: Pr
       where: { childId: child.id },
       orderBy: { achievedAt: "desc" },
       take: CAP,
-      select: { id: true, achievedAt: true, title: true, area: true, note: true },
+      select: { id: true, achievedAt: true, title: true, area: true, note: true, logId: true },
     }),
     prisma.logEntry.findMany({
       where: { childId: child.id, type: "CONQUISTA" },

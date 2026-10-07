@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { requireFamily } from "@/lib/access";
-import { childCallName, isLogType, logTypeOption } from "@/lib/diary";
+import { childCallName, defaultMilestoneTitle, isLogType, logTypeOption } from "@/lib/diary";
 import { decryptLog, findLinkedMilestone } from "@/lib/diary-data";
 import { Notice, PageHeader } from "@/components/ui";
 import { LogForm } from "@/components/diario/log-form";
@@ -33,7 +33,7 @@ export default async function EditLogPage({ params }: { params: Promise<{ id: st
   }
 
   const log = decryptLog(raw);
-  const linked = log.type === "CONQUISTA" ? await findLinkedMilestone(log.childId, log.occurredAt) : null;
+  const linked = log.type === "CONQUISTA" ? await findLinkedMilestone(log.childId, log.id) : null;
 
   return (
     <>
@@ -48,7 +48,12 @@ export default async function EditLogPage({ params }: { params: Promise<{ id: st
         childId={raw.child.id}
         childName={childCallName(raw.child)}
         initial={log}
-        linkedMilestone={linked ? { title: linked.title, area: linked.area } : null}
+        linkedMilestone={
+          linked
+            ? // Título automático ("Conquista: Sono") fica em branco para acompanhar a área se ela mudar.
+              { title: linked.title === defaultMilestoneTitle(linked.area) ? "" : linked.title, area: linked.area }
+            : null
+        }
       />
     </>
   );

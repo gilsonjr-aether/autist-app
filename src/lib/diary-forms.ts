@@ -17,11 +17,11 @@ import {
 } from "./constants";
 import { checkbox, formObject, listOf, optText, text } from "./forms";
 import {
+  defaultMilestoneTitle,
   isLogType,
   mergeFoods,
   parseFoods,
   safeLocalDateTime,
-  truncate,
   validateOccurredAt,
   validateSleepRange,
   type LogType,
@@ -262,7 +262,9 @@ export function parseLogForm(fd: FormData, now: Date = new Date()): ParsedLog {
       let milestone: LogInput["milestone"] = null;
       if (d.milestone) {
         if (!d.milestoneArea) return { ok: false, error: "Escolha a área do marco do desenvolvimento." };
-        milestone = { area: d.milestoneArea, title: d.milestoneTitle || truncate(d.note, 80) };
+        // Sem nome digitado, o título é só a área: o texto da conquista é
+        // cifrado e não pode ir para Milestone.title (texto puro).
+        milestone = { area: d.milestoneArea, title: d.milestoneTitle || defaultMilestoneTitle(d.milestoneArea) };
       }
       return { ok: true, childId: d.childId, id: d.id, input: { ...emptyInput(type, m.at), note: d.note, milestone } };
     }

@@ -10,6 +10,7 @@ import {
   INTENSITY,
   LOCATIONS,
   LOG_TYPES,
+  MILESTONE_AREAS,
   MOODS,
   SLEEP_QUALITY,
   TRIGGERS,
@@ -404,13 +405,22 @@ export function countByType(items: { type: string }[]): { type: string; emoji: s
 // ───────── Conquistas ─────────
 
 /**
- * Marcos criados a partir de um registro de conquista recebem o MESMO
- * horário (achievedAt = occurredAt). Marcos adicionados à mão ficam às
- * 12:00:01 — segundos que o formulário (HH:MM) nunca produz —, então não
- * se confundem com um registro.
+ * Marcos adicionados à mão ficam às 12:00:01 do dia escolhido. O marco
+ * criado a partir de um registro de conquista guarda o id dele
+ * (Milestone.logId) e usa o mesmo horário (achievedAt = occurredAt).
  */
 export function manualMilestoneDate(date: string): Date {
   return new Date(parseLocalDateTime(date, "12:00").getTime() + 1000);
+}
+
+/**
+ * Nome do marco quando a pessoa não escreveu um: só a área ("Conquista:
+ * Comunicação"). Nunca derivamos do texto da conquista, que é cifrado no
+ * banco (o título do marco não é).
+ */
+export function defaultMilestoneTitle(area: string): string {
+  const opt = optionOf(MILESTONE_AREAS, area);
+  return opt && opt.value !== "OUTRO" ? `Conquista: ${opt.label}` : "Conquista";
 }
 
 export type ConquestItem =
@@ -419,17 +429,16 @@ export type ConquestItem =
 
 /**
  * Junta marcos e registros de conquista numa linha do tempo, sem repetir:
- * o registro que virou marco aparece uma vez só (como marco, com link para o registro).
+ * o registro que virou marco (Milestone.logId) aparece uma vez só (como
+ * marco, com link para o registro).
  */
 export function mergeConquests(
-  milestones: { id: string; achievedAt: Date; title: string; area: string; note: string | null }[],
+  milestones: { id: string; achievedAt: Date; title: string; area: string; note: string | null; logId: string | null }[],
   logs: { id: string; occurredAt: Date; note: string | null; authorId: string | null }[]
 ): ConquestItem[] {
-  const logByTime = new Map<number, string>();
-  for (const l of logs) if (!logByTime.has(l.occurredAt.getTime())) logByTime.set(l.occurredAt.getTime(), l.id);
   const linked = new Set<string>();
   const items: ConquestItem[] = milestones.map((m) => {
-    const logId = logByTime.get(m.achievedAt.getTime()) ?? null;
+    const logId = m.logId ?? null;
     if (logId) linked.add(logId);
     return { kind: "milestone", id: m.id, at: m.achievedAt, title: m.title, area: m.area, note: m.note, logId };
   });

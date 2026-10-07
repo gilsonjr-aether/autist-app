@@ -18,6 +18,7 @@ import {
   medicationInEffectDuring,
   shareLinkStatus,
   type ReportAbsence,
+  type FamilyNames,
   type ReportChild,
   type ReportConquest,
   type ReportCrisis,
@@ -140,8 +141,10 @@ export async function loadReportData(childId: string, from: Date, to: Date, now:
       orderBy: { occurrenceAt: "desc" },
       take: 5000,
     }),
+    // Só as perguntas anotadas no período: o link para a escola não mostra
+    // dúvidas antigas feitas a outro profissional.
     prisma.question.findMany({
-      where: { childId: child.id, answeredAt: null },
+      where: { childId: child.id, answeredAt: null, createdAt: { gte: from, lt: to } },
       orderBy: { createdAt: "asc" },
       take: 100,
     }),
@@ -254,7 +257,14 @@ export async function loadReportData(childId: string, from: Date, to: Date, now:
 
   // Conquistas: marcos + registros de conquista (sem repetir)
   const conquests: ReportConquest[] = mergeConquests(
-    milestones.map((m) => ({ id: m.id, achievedAt: m.achievedAt, title: m.title, area: m.area, note: decryptOpt(m.note) })),
+    milestones.map((m) => ({
+      id: m.id,
+      achievedAt: m.achievedAt,
+      title: m.title,
+      area: m.area,
+      note: decryptOpt(m.note),
+      logId: m.logId,
+    })),
     byNewest
       .filter((l) => l.type === "CONQUISTA")
       .map((l) => ({ id: l.id, occurredAt: l.occurredAt, note: decryptOpt(l.note), authorId: null }))
@@ -264,7 +274,7 @@ export async function loadReportData(childId: string, from: Date, to: Date, now:
       : { key: `l:${c.id}`, at: c.at, title: null, area: null, note: c.note }
   );
 
-  // Perguntas pendentes (todas, não só do período)
+  // Perguntas pendentes anotadas no período
   const pendingQuestions = questions
     .map((q) => ({ id: q.id, text: decryptOpt(q.text)?.trim() ?? "", forKind: q.forKind, createdAt: q.createdAt }))
     .filter((q) => q.text);
@@ -302,15 +312,20 @@ export async function loadReportData(childId: string, from: Date, to: Date, now:
 }
 
 /**
- * Nomes de pessoas ligadas à família (equipe/rede de apoio e membros), só
- * para APAGÁ-LOS dos textos enviados à IA. Nunca são enviados.
+ * Nomes ligados à família, só para APAGÁ-LOS dos textos enviados à IA (nunca
+ * são enviados): equipe/rede de apoio, membros e TODAS as crianças da família
+ * (inclusive irmãos e cadastros arquivados), com apelidos.
  */
-export async function loadPeopleNames(familyId: string): Promise<string[]> {
-  const [contacts, members] = await Promise.all([
+export async function loadPeopleNames(familyId: string): Promise<FamilyNames> {
+  const [contacts, members, children] = await Promise.all([
     prisma.contact.findMany({ where: { familyId }, select: { name: true }, take: 300 }),
     prisma.membership.findMany({ where: { familyId }, select: { user: { select: { name: true } } }, take: 100 }),
+    prisma.child.findMany({ where: { familyId }, select: { name: true, nickname: true }, take: 100 }),
   ]);
-  return [...contacts.map((c) => c.name), ...members.map((m) => m.user.name)].filter(Boolean);
+  return {
+    people: [...contacts.map((c) => c.name), ...members.map((m) => m.user.name)].filter(Boolean),
+    children: children.filter((c) => c.name?.trim() || c.nickname?.trim()),
+  };
 }
 
 /**

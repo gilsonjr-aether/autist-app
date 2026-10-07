@@ -340,7 +340,7 @@ export function LogForm({
             <Field
               label="Nome curto do marco (opcional)"
               htmlFor="milestoneTitle"
-              hint="Ex.: Primeira palavra. Se deixar em branco, usamos o começo do texto."
+              hint="Ex.: Primeira palavra. Se deixar em branco, usamos a área (ex.: “Conquista: Comunicação”)."
             >
               <input
                 id="milestoneTitle"
