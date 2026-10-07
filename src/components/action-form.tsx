@@ -53,22 +53,23 @@ export function ActionForm({
     if (resetOnSuccess && state?.ok) ref.current?.reset();
   }, [state, resetOnSuccess]);
   return (
-    <form ref={ref} onSubmit={onSubmit} className={className} id={id} aria-busy={pending}>
+    <form ref={ref} onSubmit={onSubmit} id={id} aria-busy={pending}>
       <FormPendingContext.Provider value={pending}>
-        <fieldset disabled={pending} className="contents">
+        {/* className vai no fieldset para que "space-y-*" espace os campos */}
+        <fieldset disabled={pending} className={`min-w-0 ${className}`}>
           {children}
+          {state?.error && (
+            <p role="alert" className="text-neg text-[0.9rem] font-medium">
+              {state.error}
+            </p>
+          )}
+          {state?.ok && (
+            <p role="status" className="text-pos text-[0.9rem] font-medium">
+              {state.ok}
+            </p>
+          )}
         </fieldset>
       </FormPendingContext.Provider>
-      {state?.error && (
-        <p role="alert" className="text-neg text-[0.9rem] font-medium">
-          {state.error}
-        </p>
-      )}
-      {state?.ok && (
-        <p role="status" className="text-pos text-[0.9rem] font-medium">
-          {state.ok}
-        </p>
-      )}
     </form>
   );
 }

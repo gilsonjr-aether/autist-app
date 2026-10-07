@@ -16,7 +16,8 @@ export function SubmitButton({
   pendingLabel?: string;
 }) {
   const status = useFormStatus();
-  const pending = status.pending || useContext(FormPendingContext);
+  const ctxPending = useContext(FormPendingContext);
+  const pending = status.pending || ctxPending;
   return (
     <button className={className} disabled={pending} aria-busy={pending}>
       {pending ? pendingLabel : children}
@@ -35,7 +36,8 @@ export function ConfirmSubmit({
   className?: string;
 }) {
   const status = useFormStatus();
-  const pending = status.pending || useContext(FormPendingContext);
+  const ctxPending = useContext(FormPendingContext);
+  const pending = status.pending || ctxPending;
   return (
     <button
       className={className}

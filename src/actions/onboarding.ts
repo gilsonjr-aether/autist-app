@@ -10,6 +10,7 @@ import { parseLocalDate } from "@/lib/dates";
 import { CHILD_EMOJIS, DIAGNOSIS_STATUS, RELATIONS } from "@/lib/constants";
 import { optDateStr, oneOf, parseForm, text } from "@/lib/forms";
 import { audit } from "@/lib/audit";
+import { randomToken } from "@/lib/crypto";
 
 const schema = z.object({
   relation: oneOf(RELATIONS),
@@ -32,7 +33,10 @@ export async function createFamilyAction(_prev: ActionState, formData: FormData)
   if (birth && (birth > new Date() || birth.getUTCFullYear() < 1990)) return { error: "Confira a data de nascimento." };
 
   const { family, child } = await prisma.$transaction(async (tx) => {
-    const family = await tx.family.create({ data: { name: `Família de ${d.childName.split(" ")[0]}` } });
+    const family = await tx.family.create({
+      // token forte para o link público do calendário (o cuid padrão é previsível)
+      data: { name: `Família de ${d.childName.split(" ")[0]}`, calendarToken: randomToken(24) },
+    });
     await tx.membership.create({ data: { userId: user.id, familyId: family.id, role: "OWNER", relation: d.relation } });
     const child = await tx.child.create({
       data: { familyId: family.id, name: d.childName, birthDate: birth, diagnosisStatus: d.diagnosisStatus, emoji: d.emoji },
