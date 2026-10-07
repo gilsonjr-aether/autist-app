@@ -50,7 +50,7 @@ export default async function HealthPage() {
   const tiles = [
     { href: "/saude/medicacoes", emoji: "💊", label: "Medicações", sub: ongoing.length ? `${ongoing.length} em uso` : "Nenhuma em uso" },
     { href: "/saude/documentos", emoji: "📄", label: "Documentos", sub: docs.length ? `${docs.length} guardados` : "Laudo, receitas, CIPTEA" },
-    { href: "/saude/equipe", emoji: "👥", label: "Equipe", sub: contacts.length ? `${contacts.length} contatos` : "Terapeutas e médicos" },
+    { href: "/saude/equipe", emoji: "👥", label: "Equipe", sub: contacts.length ? `${contacts.length} ${contacts.length === 1 ? "contato" : "contatos"}` : "Terapeutas e médicos" },
     { href: "/saude/perguntas", emoji: "❓", label: "Perguntas", sub: pendingCount ? `${pendingCount} para a consulta` : "Para a próxima consulta" },
   ];
 
